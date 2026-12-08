@@ -1,0 +1,28 @@
+# Secrets
+.env
+
+# Environments
+.venv/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+
+# Data: ignore contents, keep the directory skeleton
+data/**
+!data/**/
+!data/**/.gitkeep
+
+# Video files
+*.mp4
+*.avi
+
+# FAISS index files
+*.faiss
+*.index

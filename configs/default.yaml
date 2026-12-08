@@ -1,0 +1,40 @@
+# Anveshan default configuration.
+# Every setting lives here or in .env; code must not hard-code paths, model names or thresholds.
+
+paths:
+  raw_videos: data/raw            # source CCTV videos (gitignored)
+  annotations: data/annotations   # dataset annotations, e.g. UCA (gitignored)
+  cache: data/cache               # decoded frames, tracker output, intermediate artifacts
+  index: data/index               # SQLite event database and FAISS vector index
+  eval: eval                      # versioned eval files (video lists, questions)
+
+vllm:
+  base_url: http://localhost:8000/v1   # OpenAI-compatible vLLM endpoint, served from a separate environment
+
+models:
+  vision:                         # VLM that captions windows and answers zoom_in requests
+    provider: vllm                # gemini | vllm
+    name: Qwen/Qwen2.5-VL-7B-Instruct   # model id as served by the provider
+    base_url: http://localhost:8000/v1  # used when provider is vllm; ignored for gemini
+  planner:                        # LLM that drives the agent loop and the RAG baseline
+    provider: vllm                # gemini | vllm
+    name: Qwen/Qwen2.5-7B-Instruct
+    base_url: http://localhost:8000/v1
+  embedding:
+    name: BAAI/bge-small-en-v1.5  # text embedding model for event captions (FAISS)
+
+indexing:
+  tracker_fps: 5                  # frames per second sampled for YOLO + ByteTrack
+  window_seconds: 8               # length of each captioning window
+  window_overlap_seconds: 2       # overlap between consecutive windows
+  heartbeat_seconds: 30           # emit a caption at least this often, even when nothing changes
+  frames_per_window: 4            # frames sent to the VLM per window
+  max_resolution: 768             # longest side (px) of frames sent to the VLM
+
+agent:
+  max_steps: 8                    # maximum tool-call iterations per question
+  max_tokens_per_question: 16000  # token budget across all steps for one question
+
+eval:
+  seed: 42                        # random seed for question sampling and splits
+  video_list: eval/videos_v1.json # versioned list of evaluation videos
