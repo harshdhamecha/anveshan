@@ -38,3 +38,17 @@ agent:
 eval:
   seed: 42                        # random seed for question sampling and splits
   video_list: eval/videos_v1.json # versioned list of evaluation videos
+  selection:                      # scripts/select_videos.py: picks UCA test videos for dev/test
+    source_annotations: data/annotations/uca/UCFCrime_Test.json
+    normal_extra_annotations:                      # also searched for Normal videos (few test normals are on disk)
+      - data/annotations/uca/UCFCrime_Val.json
+    normal_fallback_annotations:                   # used only to fill the Normal quota; these go to test
+      - data/annotations/uca/UCFCrime_Train.json
+    output_annotations_dir: data/annotations/uca   # writes dev_v<N>.json and test_v<N>.json here
+    output_videos_dir: data/raw/ucf-crime          # copies to <dir>/<split>/<category>/<video>.mp4
+    normal_category: Normal                        # category name used for Normal_Videos_* clips
+    videos_per_category: 7                         # all videos are taken if a category has fewer
+    videos_normal: 35
+    dev_large: 2                                   # dev videos when a category has > dev_threshold selected
+    dev_small: 1                                   # dev videos otherwise
+    dev_threshold: 5

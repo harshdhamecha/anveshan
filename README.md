@@ -11,3 +11,42 @@ uv sync
 cp .env.example .env   # then fill in GEMINI_API_KEY
 uv run pytest
 ```
+
+## Reproducing
+
+Steps to rebuild every artifact from the raw data. Each step is deterministic: settings come from
+`configs/default.yaml`, local paths from `.env`, and randomness from `eval.seed`.
+
+### 1. Data
+
+Download these and place them in the given folders. The scripts never download anything.
+
+| What | Where |
+|---|---|
+| UCA annotations (`UCFCrime_Train.json`, `UCFCrime_Val.json`, `UCFCrime_Test.json`) | `data/annotations/uca/` |
+| UCF-Crime videos: `Anomaly-Videos-Part-1..4/`, `Testing_Normal_Videos/` | any folder; set `UCF_CRIME_SOURCE_DIR` in `.env` to it |
+
+### 2. Select eval videos
+
+```bash
+uv run python scripts/select_videos.py --dry-run   # print the selection only
+uv run python scripts/select_videos.py
+```
+
+Selection rules (settings under `eval.selection`):
+
+- Pool: the UCA **test** split, restricted to videos present on disk.
+- Per category: 7 videos chosen at random (all of them if the category has fewer). Normal: 35.
+- Normal: few UCA test Normal videos exist in `Testing_Normal_Videos`, so Normal annotations are also
+  taken from UCA **val**. If that still falls short of 35, the rest come from on-disk Normal videos
+  annotated in UCA **train** (`normal_fallback_annotations`). Those always go to test.
+- Split: 2 videos per category go to dev when the category has more than 5 selected, otherwise 1.
+  The rest go to test.
+
+Outputs (versioned by `eval.video_list`; the script refuses to overwrite an existing version):
+
+- `eval/videos_v1.json`: the video list (path, category, split)
+- `data/annotations/uca/{dev,test}_v1.json`: UCA-format annotations of the selected videos
+- `data/raw/ucf-crime/{dev,test}/<category>/<video>.mp4`: copies of the videos
+
+v1 has 124 videos: 28 dev and 96 test (35 Normal, 17 of them from train annotations).
