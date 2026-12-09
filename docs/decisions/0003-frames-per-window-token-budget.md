@@ -38,4 +38,4 @@ TODO: chosen frames per window, resolution and window length, with the reason.
 
 ## Consequences
 
-TODO: projected indexing time per hour of footage, and for the 120 evaluation videos, for each vision model.
+TODO: projected indexing time per hour of footage, and for the 122 evaluation videos (3.9 hours, see 0004), for each vision model.
