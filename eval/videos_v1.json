@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "created": "2026-12-08",
+  "created": "2026-12-09",
   "seed": 42,
   "source": "UCA test split (Normal also from UCA val, topped up from UCA train)",
   "script": "scripts/select_videos.py",
@@ -253,32 +253,32 @@
     {
       "video": "Normal/Normal_Videos_938_x264.mp4",
       "category": "Normal",
-      "split": "test"
+      "split": "dev"
     },
     {
       "video": "Normal/Normal_Videos_925_x264.mp4",
       "category": "Normal",
-      "split": "test"
+      "split": "dev"
     },
     {
       "video": "Normal/Normal_Videos_933_x264.mp4",
       "category": "Normal",
-      "split": "test"
+      "split": "dev"
     },
     {
       "video": "Normal/Normal_Videos_929_x264.mp4",
       "category": "Normal",
-      "split": "test"
+      "split": "dev"
     },
     {
       "video": "Normal/Normal_Videos_935_x264.mp4",
       "category": "Normal",
-      "split": "test"
+      "split": "dev"
     },
     {
       "video": "Normal/Normal_Videos_934_x264.mp4",
       "category": "Normal",
-      "split": "test"
+      "split": "dev"
     },
     {
       "video": "Normal/Normal_Videos_930_x264.mp4",

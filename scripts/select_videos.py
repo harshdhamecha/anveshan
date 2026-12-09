@@ -126,9 +126,12 @@ def main() -> int:
             chosen += fallback_rng.sample(
                 fallback_pool, min(quota - len(chosen), len(fallback_pool))
             )
-        n_dev = (
-            sel["dev_large"] if len(chosen) > sel["dev_threshold"] else sel["dev_small"]
-        )
+        if category == normal:
+            n_dev = sel["dev_normal"]
+        elif len(chosen) > sel["dev_threshold"]:
+            n_dev = sel["dev_large"]
+        else:
+            n_dev = sel["dev_small"]
         n_dev = min(n_dev, n_primary)  # dev only uses primary (test/val) videos
         for i, key in enumerate(chosen):
             split = "dev" if i < n_dev else "test"

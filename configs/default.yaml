@@ -52,3 +52,4 @@ eval:
     dev_large: 2                                   # dev videos when a category has > dev_threshold selected
     dev_small: 1                                   # dev videos otherwise
     dev_threshold: 5
+    dev_normal: 8                                  # dev videos for Normal (taken from test/val-annotated ones)

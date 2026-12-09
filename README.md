@@ -40,8 +40,8 @@ Selection rules (settings under `eval.selection`):
 - Normal: few UCA test Normal videos exist in `Testing_Normal_Videos`, so Normal annotations are also
   taken from UCA **val**. If that still falls short of 35, the rest come from on-disk Normal videos
   annotated in UCA **train** (`normal_fallback_annotations`). Those always go to test.
-- Split: 2 videos per category go to dev when the category has more than 5 selected, otherwise 1.
-  The rest go to test.
+- Split: Normal has 8 dev videos, all with test/val annotations (`dev_normal`). Other categories
+  have 2 dev videos when more than 5 are selected, otherwise 1. The rest go to test.
 
 Outputs (versioned by `eval.video_list`; the script refuses to overwrite an existing version):
 
@@ -49,4 +49,4 @@ Outputs (versioned by `eval.video_list`; the script refuses to overwrite an exis
 - `data/annotations/uca/{dev,test}_v1.json`: UCA-format annotations of the selected videos
 - `data/raw/ucf-crime/{dev,test}/<category>/<video>.mp4`: copies of the videos
 
-v1 has 124 videos: 28 dev and 96 test (35 Normal, 17 of them from train annotations).
+v1 has 124 videos: 34 dev and 90 test (35 Normal, 17 of them from train annotations).
