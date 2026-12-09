@@ -6,11 +6,6 @@
   "script": "scripts/select_videos.py",
   "videos": [
     {
-      "video": "Abuse/Abuse042_x264.mp4",
-      "category": "Abuse",
-      "split": "dev"
-    },
-    {
       "video": "Abuse/Abuse037_x264.mp4",
       "category": "Abuse",
       "split": "dev"
@@ -216,16 +211,6 @@
       "split": "dev"
     },
     {
-      "video": "Fighting/Fighting041_x264.mp4",
-      "category": "Fighting",
-      "split": "dev"
-    },
-    {
-      "video": "Fighting/Fighting043_x264.mp4",
-      "category": "Fighting",
-      "split": "test"
-    },
-    {
       "video": "Fighting/Fighting042_x264.mp4",
       "category": "Fighting",
       "split": "test"
@@ -236,27 +221,17 @@
       "split": "test"
     },
     {
+      "video": "Fighting/Fighting043_x264.mp4",
+      "category": "Fighting",
+      "split": "test"
+    },
+    {
       "video": "Fighting/Fighting044_x264.mp4",
       "category": "Fighting",
       "split": "test"
     },
     {
-      "video": "Normal/Normal_Videos_940_x264.mp4",
-      "category": "Normal",
-      "split": "dev"
-    },
-    {
-      "video": "Normal/Normal_Videos_928_x264.mp4",
-      "category": "Normal",
-      "split": "dev"
-    },
-    {
-      "video": "Normal/Normal_Videos_938_x264.mp4",
-      "category": "Normal",
-      "split": "dev"
-    },
-    {
-      "video": "Normal/Normal_Videos_925_x264.mp4",
+      "video": "Normal/Normal_Videos_939_x264.mp4",
       "category": "Normal",
       "split": "dev"
     },
@@ -266,52 +241,37 @@
       "split": "dev"
     },
     {
-      "video": "Normal/Normal_Videos_929_x264.mp4",
-      "category": "Normal",
-      "split": "dev"
-    },
-    {
-      "video": "Normal/Normal_Videos_935_x264.mp4",
-      "category": "Normal",
-      "split": "dev"
-    },
-    {
       "video": "Normal/Normal_Videos_934_x264.mp4",
+      "category": "Normal",
+      "split": "dev"
+    },
+    {
+      "video": "Normal/Normal_Videos_926_x264.mp4",
+      "category": "Normal",
+      "split": "dev"
+    },
+    {
+      "video": "Normal/Normal_Videos_932_x264.mp4",
+      "category": "Normal",
+      "split": "dev"
+    },
+    {
+      "video": "Normal/Normal_Videos_944_x264.mp4",
+      "category": "Normal",
+      "split": "dev"
+    },
+    {
+      "video": "Normal/Normal_Videos_941_x264.mp4",
       "category": "Normal",
       "split": "dev"
     },
     {
       "video": "Normal/Normal_Videos_930_x264.mp4",
       "category": "Normal",
-      "split": "test"
+      "split": "dev"
     },
     {
-      "video": "Normal/Normal_Videos_943_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_944_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_924_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_936_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_932_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_926_x264.mp4",
+      "video": "Normal/Normal_Videos_938_x264.mp4",
       "category": "Normal",
       "split": "test"
     },
@@ -321,92 +281,32 @@
       "split": "test"
     },
     {
-      "video": "Normal/Normal_Videos_939_x264.mp4",
+      "video": "Normal/Normal_Videos_943_x264.mp4",
       "category": "Normal",
       "split": "test"
     },
     {
-      "video": "Normal/Normal_Videos_941_x264.mp4",
+      "video": "Normal/Normal_Videos_928_x264.mp4",
       "category": "Normal",
       "split": "test"
     },
     {
-      "video": "Normal/Normal_Videos_317_x264.mp4",
+      "video": "Normal/Normal_Videos_929_x264.mp4",
       "category": "Normal",
       "split": "test"
     },
     {
-      "video": "Normal/Normal_Videos_867_x264.mp4",
+      "video": "Normal/Normal_Videos_925_x264.mp4",
       "category": "Normal",
       "split": "test"
     },
     {
-      "video": "Normal/Normal_Videos_365_x264.mp4",
+      "video": "Normal/Normal_Videos_936_x264.mp4",
       "category": "Normal",
       "split": "test"
     },
     {
-      "video": "Normal/Normal_Videos_914_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_710_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_902_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_048_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_360_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_915_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_224_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_100_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_452_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_871_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_196_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_894_x264.mp4",
-      "category": "Normal",
-      "split": "test"
-    },
-    {
-      "video": "Normal/Normal_Videos_866_x264.mp4",
+      "video": "Normal/Normal_Videos_067_x264.mp4",
       "category": "Normal",
       "split": "test"
     },
@@ -416,22 +316,107 @@
       "split": "test"
     },
     {
-      "video": "RoadAccidents/RoadAccidents133_x264.mp4",
-      "category": "RoadAccidents",
-      "split": "dev"
-    },
-    {
-      "video": "RoadAccidents/RoadAccidents126_x264.mp4",
-      "category": "RoadAccidents",
-      "split": "dev"
-    },
-    {
-      "video": "RoadAccidents/RoadAccidents138_x264.mp4",
-      "category": "RoadAccidents",
+      "video": "Normal/Normal_Videos_310_x264.mp4",
+      "category": "Normal",
       "split": "test"
     },
     {
-      "video": "RoadAccidents/RoadAccidents132_x264.mp4",
+      "video": "Normal/Normal_Videos_896_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_782_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_869_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_100_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_881_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_831_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_704_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_210_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_634_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_024_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_710_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_051_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_034_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_883_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_150_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_889_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "Normal/Normal_Videos_905_x264.mp4",
+      "category": "Normal",
+      "split": "test"
+    },
+    {
+      "video": "RoadAccidents/RoadAccidents111_x264.mp4",
+      "category": "RoadAccidents",
+      "split": "dev"
+    },
+    {
+      "video": "RoadAccidents/RoadAccidents123_x264.mp4",
+      "category": "RoadAccidents",
+      "split": "dev"
+    },
+    {
+      "video": "RoadAccidents/RoadAccidents127_x264.mp4",
       "category": "RoadAccidents",
       "split": "test"
     },
@@ -441,22 +426,27 @@
       "split": "test"
     },
     {
-      "video": "RoadAccidents/RoadAccidents120_x264.mp4",
+      "video": "RoadAccidents/RoadAccidents136_x264.mp4",
       "category": "RoadAccidents",
       "split": "test"
     },
     {
-      "video": "RoadAccidents/RoadAccidents141_x264.mp4",
+      "video": "RoadAccidents/RoadAccidents116_x264.mp4",
       "category": "RoadAccidents",
       "split": "test"
     },
     {
-      "video": "Robbery/Robbery091_x264.mp4",
+      "video": "RoadAccidents/RoadAccidents139_x264.mp4",
+      "category": "RoadAccidents",
+      "split": "test"
+    },
+    {
+      "video": "Robbery/Robbery088_x264.mp4",
       "category": "Robbery",
       "split": "dev"
     },
     {
-      "video": "Robbery/Robbery106_x264.mp4",
+      "video": "Robbery/Robbery097_x264.mp4",
       "category": "Robbery",
       "split": "dev"
     },
@@ -466,12 +456,7 @@
       "split": "test"
     },
     {
-      "video": "Robbery/Robbery107_x264.mp4",
-      "category": "Robbery",
-      "split": "test"
-    },
-    {
-      "video": "Robbery/Robbery111_x264.mp4",
+      "video": "Robbery/Robbery099_x264.mp4",
       "category": "Robbery",
       "split": "test"
     },
@@ -481,32 +466,32 @@
       "split": "test"
     },
     {
-      "video": "Robbery/Robbery087_x264.mp4",
+      "video": "Robbery/Robbery096_x264.mp4",
       "category": "Robbery",
       "split": "test"
     },
     {
-      "video": "Shooting/Shooting043_x264.mp4",
+      "video": "Robbery/Robbery090_x264.mp4",
+      "category": "Robbery",
+      "split": "test"
+    },
+    {
+      "video": "Shooting/Shooting039_x264.mp4",
       "category": "Shooting",
       "split": "dev"
     },
     {
-      "video": "Shooting/Shooting044_x264.mp4",
+      "video": "Shooting/Shooting046_x264.mp4",
       "category": "Shooting",
       "split": "dev"
-    },
-    {
-      "video": "Shooting/Shooting036_x264.mp4",
-      "category": "Shooting",
-      "split": "test"
-    },
-    {
-      "video": "Shooting/Shooting042_x264.mp4",
-      "category": "Shooting",
-      "split": "test"
     },
     {
       "video": "Shooting/Shooting037_x264.mp4",
+      "category": "Shooting",
+      "split": "test"
+    },
+    {
+      "video": "Shooting/Shooting038_x264.mp4",
       "category": "Shooting",
       "split": "test"
     },
@@ -516,37 +501,32 @@
       "split": "test"
     },
     {
-      "video": "Shooting/Shooting041_x264.mp4",
+      "video": "Shooting/Shooting042_x264.mp4",
       "category": "Shooting",
       "split": "test"
     },
     {
-      "video": "Shoplifting/Shoplifting041_x264.mp4",
-      "category": "Shoplifting",
-      "split": "dev"
-    },
-    {
-      "video": "Shoplifting/Shoplifting037_x264.mp4",
-      "category": "Shoplifting",
-      "split": "dev"
-    },
-    {
-      "video": "Shoplifting/Shoplifting040_x264.mp4",
-      "category": "Shoplifting",
-      "split": "test"
-    },
-    {
-      "video": "Shoplifting/Shoplifting039_x264.mp4",
-      "category": "Shoplifting",
+      "video": "Shooting/Shooting044_x264.mp4",
+      "category": "Shooting",
       "split": "test"
     },
     {
       "video": "Shoplifting/Shoplifting036_x264.mp4",
       "category": "Shoplifting",
-      "split": "test"
+      "split": "dev"
+    },
+    {
+      "video": "Shoplifting/Shoplifting039_x264.mp4",
+      "category": "Shoplifting",
+      "split": "dev"
     },
     {
       "video": "Shoplifting/Shoplifting042_x264.mp4",
+      "category": "Shoplifting",
+      "split": "test"
+    },
+    {
+      "video": "Shoplifting/Shoplifting041_x264.mp4",
       "category": "Shoplifting",
       "split": "test"
     },
@@ -556,12 +536,22 @@
       "split": "test"
     },
     {
-      "video": "Stealing/Stealing092_x264.mp4",
+      "video": "Shoplifting/Shoplifting037_x264.mp4",
+      "category": "Shoplifting",
+      "split": "test"
+    },
+    {
+      "video": "Shoplifting/Shoplifting034_x264.mp4",
+      "category": "Shoplifting",
+      "split": "test"
+    },
+    {
+      "video": "Stealing/Stealing091_x264.mp4",
       "category": "Stealing",
       "split": "dev"
     },
     {
-      "video": "Stealing/Stealing078_x264.mp4",
+      "video": "Stealing/Stealing088_x264.mp4",
       "category": "Stealing",
       "split": "dev"
     },
@@ -571,34 +561,49 @@
       "split": "test"
     },
     {
-      "video": "Stealing/Stealing091_x264.mp4",
-      "category": "Stealing",
-      "split": "test"
-    },
-    {
       "video": "Stealing/Stealing083_x264.mp4",
       "category": "Stealing",
       "split": "test"
     },
     {
-      "video": "Stealing/Stealing084_x264.mp4",
+      "video": "Stealing/Stealing078_x264.mp4",
       "category": "Stealing",
       "split": "test"
     },
     {
-      "video": "Stealing/Stealing080_x264.mp4",
+      "video": "Stealing/Stealing079_x264.mp4",
       "category": "Stealing",
+      "split": "test"
+    },
+    {
+      "video": "Stealing/Stealing087_x264.mp4",
+      "category": "Stealing",
+      "split": "test"
+    },
+    {
+      "video": "Vandalism/Vandalism036_x264.mp4",
+      "category": "Vandalism",
+      "split": "dev"
+    },
+    {
+      "video": "Vandalism/Vandalism038_x264.mp4",
+      "category": "Vandalism",
+      "split": "dev"
+    },
+    {
+      "video": "Vandalism/Vandalism035_x264.mp4",
+      "category": "Vandalism",
       "split": "test"
     },
     {
       "video": "Vandalism/Vandalism032_x264.mp4",
       "category": "Vandalism",
-      "split": "dev"
+      "split": "test"
     },
     {
       "video": "Vandalism/Vandalism034_x264.mp4",
       "category": "Vandalism",
-      "split": "dev"
+      "split": "test"
     },
     {
       "video": "Vandalism/Vandalism041_x264.mp4",
@@ -606,22 +611,7 @@
       "split": "test"
     },
     {
-      "video": "Vandalism/Vandalism036_x264.mp4",
-      "category": "Vandalism",
-      "split": "test"
-    },
-    {
-      "video": "Vandalism/Vandalism042_x264.mp4",
-      "category": "Vandalism",
-      "split": "test"
-    },
-    {
-      "video": "Vandalism/Vandalism040_x264.mp4",
-      "category": "Vandalism",
-      "split": "test"
-    },
-    {
-      "video": "Vandalism/Vandalism039_x264.mp4",
+      "video": "Vandalism/Vandalism043_x264.mp4",
       "category": "Vandalism",
       "split": "test"
     }

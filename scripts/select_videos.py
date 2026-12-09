@@ -99,16 +99,24 @@ def main() -> int:
                 fallback.setdefault(key, value)
     sources = find_sources(source_dir)
 
+    max_duration = sel["max_duration_seconds"]
     by_category: dict[str, list[str]] = defaultdict(list)
-    missing = []
+    missing, too_long = [], []
     for key in sorted(annotations):
         if key not in sources:
             missing.append(key)
             continue
+        if annotations[key]["duration"] > max_duration:
+            too_long.append(key)
+            continue
         by_category[category_of(key, normal)].append(key)
     if missing:
         print(f"note: {len(missing)} annotated videos are not on disk and were skipped")
-    fallback_pool = sorted(k for k in fallback if k in sources)
+    if too_long:
+        print(f"note: {len(too_long)} videos longer than {max_duration}s were skipped")
+    fallback_pool = sorted(
+        k for k in fallback if k in sources and fallback[k]["duration"] <= max_duration
+    )
 
     rng = random.Random(seed)
     # Separate stream so the fallback never shifts the primary selection of any category.

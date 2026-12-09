@@ -49,6 +49,7 @@ eval:
     normal_category: Normal                        # category name used for Normal_Videos_* clips
     videos_per_category: 7                         # all videos are taken if a category has fewer
     videos_normal: 35
+    max_duration_seconds: 600                      # skip videos longer than this (annotation duration)
     dev_large: 2                                   # dev videos when a category has > dev_threshold selected
     dev_small: 1                                   # dev videos otherwise
     dev_threshold: 5

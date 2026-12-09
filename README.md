@@ -35,7 +35,8 @@ uv run python scripts/select_videos.py
 
 Selection rules (settings under `eval.selection`):
 
-- Pool: the UCA **test** split, restricted to videos present on disk.
+- Pool: the UCA **test** split, restricted to videos present on disk and at most 10 minutes long
+  (`max_duration_seconds`, checked against the annotation `duration`).
 - Per category: 7 videos chosen at random (all of them if the category has fewer). Normal: 35.
 - Normal: few UCA test Normal videos exist in `Testing_Normal_Videos`, so Normal annotations are also
   taken from UCA **val**. If that still falls short of 35, the rest come from on-disk Normal videos
@@ -49,4 +50,5 @@ Outputs (versioned by `eval.video_list`; the script refuses to overwrite an exis
 - `data/annotations/uca/{dev,test}_v1.json`: UCA-format annotations of the selected videos
 - `data/raw/ucf-crime/{dev,test}/<category>/<video>.mp4`: copies of the videos
 
-v1 has 124 videos: 34 dev and 90 test (35 Normal, 17 of them from train annotations).
+v1 has 122 videos: 32 dev and 90 test, 3.9 hours in total (35 Normal, 20 of them from train
+annotations; Abuse and Fighting have only 5 videos each under the cap).
