@@ -42,6 +42,7 @@ class PathsSettings(BaseModel):
     eval_videos: Path
     perception: Path
     models: Path
+    runs: Path
 
     @field_validator("*")
     @classmethod

@@ -10,13 +10,21 @@ from pathlib import Path
 
 import polars as pl
 
-from anveshan.config import ROOT
+from anveshan.config import ROOT, Settings
 
 
-def start_run(base: Path, command: str) -> Path:
-    """Create <base>/_runs/<timestamp>_<command>/ and log to console + <command>.log there."""
+def perception_root(settings: Settings, model: str | None = None) -> Path:
+    """paths.perception/<model stem>/: one folder per detector, so models never overwrite each other.
+
+    `model` is a weights file name (e.g. yolo11l.pt); default perception.detector.model.
+    """
+    return settings.paths.perception / Path(model or settings.perception.detector.model).stem
+
+
+def start_run(runs_dir: Path, command: str, tag: str | None = None) -> Path:
+    """Create <runs_dir>/<timestamp>_<command>[_<tag>]/ and log to console + <command>.log there."""
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    run_dir = base / "_runs" / f"{stamp}_{command}"
+    run_dir = runs_dir / "_".join(x for x in (stamp, command, tag) if x)
     run_dir.mkdir(parents=True, exist_ok=True)
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%H:%M:%S")
     root = logging.getLogger()

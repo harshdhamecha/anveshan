@@ -19,6 +19,9 @@ data/**
 !data/**/
 !data/**/.gitkeep
 
+# Run logs and summaries (stage-1 CLIs)
+runs/
+
 # Video files
 *.mp4
 *.avi

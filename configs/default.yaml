@@ -8,7 +8,8 @@ paths:
   index: data/index               # SQLite event database and FAISS vector index
   eval: eval                      # versioned eval files (video lists, questions)
   eval_videos: data/raw/ucf-crime # eval video copies: <eval_videos>/<split>/<category>/<video>.mp4
-  perception: data/perception     # stage-1 outputs: per-video frames/detections/tracks/windows
+  perception: data/perception     # stage-1 outputs: <model>/<video_id>/ frames/detections/tracks/windows
+  runs: runs                      # run logs and summaries: <timestamp>_<command>[_<model>]/
   models: data/models             # local model weights (e.g. YOLO .pt files)
 
 vllm:

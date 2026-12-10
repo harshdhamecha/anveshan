@@ -15,7 +15,7 @@ import typing
 import polars as pl
 
 from anveshan.config import GateMode, GateSettings, load_settings
-from anveshan.ingest.runlog import start_run
+from anveshan.ingest.runlog import perception_root, start_run
 from anveshan.ingest.videos import load_videos
 from anveshan.ingest.windows import windows_filename
 
@@ -97,6 +97,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-heartbeat", action="store_true")
     ap.add_argument("--window", type=float)
     ap.add_argument("--stride", type=float)
+    ap.add_argument("--model", help="detector whose outputs to use (default: perception.detector.model)")
     ap.add_argument("--all-modes", action="store_true", help="also print share kept per mode")
     args = ap.parse_args(argv)
 
@@ -113,8 +114,8 @@ def main(argv=None) -> int:
     gate = GateSettings.model_validate(g)
     W = args.window or s.windows.length_s
     S = args.stride or s.windows.stride_s
-    base = s.paths.perception
-    start_run(base, "gate")
+    base = perception_root(s, args.model)
+    start_run(s.paths.runs, "gate", base.name)
 
     frames, missing = [], []
     for e in load_videos(s, args.split, args.videos):

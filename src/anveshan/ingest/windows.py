@@ -3,7 +3,7 @@
     uv run python -m anveshan.ingest.windows --split dev [--window 8 --stride 6] [--videos ID ...]
 
 Fast (milliseconds per video): reads frames/detections/tracks.parquet + meta.json, never decodes
-video or runs a model. Writes data/perception/<video_id>/windows_W{W}_S{S}.parquet.
+video or runs a model. Writes data/perception/<model>/<video_id>/windows_W{W}_S{S}.parquet.
 
 Why overlapping windows: with length W and stride S, any event lasting at most W - S seconds
 lies entirely inside at least one window. (Its start falls in some [i*S, (i+1)*S) and it ends
@@ -21,7 +21,7 @@ import numpy as np
 import polars as pl
 
 from anveshan.config import MOTION_SIGNALS, load_settings
-from anveshan.ingest.runlog import start_run, write_parquet_atomic
+from anveshan.ingest.runlog import perception_root, start_run, write_parquet_atomic
 from anveshan.ingest.schemas import CLASS_STAT
 from anveshan.ingest.videos import load_videos
 
@@ -160,14 +160,15 @@ def main(argv=None) -> int:
     ap.add_argument("--videos", nargs="*")
     ap.add_argument("--window", type=float, help="window length W in seconds (default: config)")
     ap.add_argument("--stride", type=float, help="stride S in seconds (default: config)")
+    ap.add_argument("--model", help="detector whose outputs to use (default: perception.detector.model)")
     args = ap.parse_args(argv)
 
     s = load_settings()
     w = s.windows.model_copy(update={k: v for k, v in
                                      (("length_s", args.window), ("stride_s", args.stride)) if v})
     w = type(w).model_validate(w.model_dump())  # re-run validation (stride <= length)
-    base = s.paths.perception
-    start_run(base, "windows")
+    base = perception_root(s, args.model)
+    start_run(s.paths.runs, "windows", base.name)
     entries = load_videos(s, args.split, args.videos)
     name = windows_filename(w.length_s, w.stride_s)
     total, missing = 0, []

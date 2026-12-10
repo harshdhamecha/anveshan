@@ -4,7 +4,7 @@
 
 Re-decodes the sampled frames (same sampler, so frame_idx and t match frames.parquet) and draws
 boxes, class names, track ids, the overlay mask outline and the motion scores. Writes
-data/perception/<video_id>/debug.mp4 at the sample rate, upscaled 2x.
+data/perception/<model>/<video_id>/debug.mp4 at the sample rate, upscaled 2x.
 """
 
 import argparse
@@ -20,6 +20,7 @@ import polars as pl
 
 from anveshan.config import load_settings
 from anveshan.ingest.decode import DecodeStats, sample_frames
+from anveshan.ingest.runlog import perception_root
 from anveshan.ingest.videos import load_videos
 
 SCALE = 2
@@ -91,10 +92,11 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Render debug videos from perception outputs.")
     ap.add_argument("--split", default="dev", choices=["dev", "test"])
     ap.add_argument("--videos", nargs="+", required=True)
+    ap.add_argument("--model", help="detector whose outputs to use (default: perception.detector.model)")
     args = ap.parse_args(argv)
     s = load_settings()
     for e in load_videos(s, args.split, args.videos):
-        out = render(e.path, s.paths.perception / e.video_id, s.perception.sample_fps,
+        out = render(e.path, perception_root(s, args.model) / e.video_id, s.perception.sample_fps,
                      s.perception.detector.store_conf)
         print(out)
     return 0

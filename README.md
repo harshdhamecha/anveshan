@@ -64,5 +64,6 @@ uv run python -m anveshan.ingest.gate     --split dev --all-modes   # kept/total
 uv run python -m anveshan.ingest.debug_video --split dev --videos Stealing091_x264   # boxes + tracks + motion
 ```
 
-Outputs go to `data/perception/<video_id>/` and logs to `data/perception/_runs/`. Settings are under
+Outputs go to `data/perception/<model>/<video_id>/` (e.g. `yolo11m`; pick another with `--model yolo11l.pt`
+on any of the four commands) and logs to `runs/`. Settings are under
 `perception`, `windows` and `gate` in `configs/default.yaml`; see `docs/decisions/0005`.

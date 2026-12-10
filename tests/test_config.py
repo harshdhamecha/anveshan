@@ -15,6 +15,7 @@ def test_default_config_loads():
     assert s.perception.sample_fps == 5
     assert s.perception.track_buffer == 10
     assert s.paths.perception.is_absolute()
+    assert s.paths.runs.is_absolute()
 
 
 def test_stride_must_not_exceed_length():

@@ -2,7 +2,7 @@
 
     uv run python -m anveshan.ingest.perceive --split dev [--videos ID ...] [--force]
 
-Writes data/perception/<video_id>/{frames,detections,tracks}.parquet, overlay_mask.png and
+Writes data/perception/<model>/<video_id>/{frames,detections,tracks}.parquet, overlay_mask.png and
 meta.json. meta.json is written last and marks the video complete; a video is skipped when its
 meta.json has the same stage config hash (use --force to recompute).
 """
@@ -27,6 +27,7 @@ from anveshan.ingest.overlay import build_overlay_mask, save_mask_png
 from anveshan.ingest.runlog import (
     git_info,
     package_versions,
+    perception_root,
     start_run,
     write_json_atomic,
     write_parquet_atomic,
@@ -281,8 +282,8 @@ def main(argv=None) -> int:
     settings = load_settings()
     if args.model:
         settings.perception.detector.model = args.model
-    base = settings.paths.perception
-    run_dir = start_run(base, "perceive")
+    base = perception_root(settings)
+    run_dir = start_run(settings.paths.runs, "perceive", base.name)
     entries = load_videos(settings, args.split, args.videos)
     log.info("split=%s videos=%d output=%s run=%s", args.split, len(entries), base, run_dir)
 
