@@ -52,3 +52,17 @@ Outputs (versioned by `eval.video_list`; the script refuses to overwrite an exis
 
 v1 has 122 videos: 32 dev and 90 test, 3.9 hours in total (35 Normal, 20 of them from train
 annotations; Abuse and Fighting have only 5 videos each under the cap).
+
+### 3. Stage 1: perception, windows and gate
+
+Needs the YOLO weights in `data/models/` (`yolo11m.pt`) and a free GPU (stop vLLM first).
+
+```bash
+uv run python -m anveshan.ingest.perceive --split dev          # per-frame motion, detections, tracks (cached)
+uv run python -m anveshan.ingest.windows  --split dev          # windows_W8_S6.parquet from stored tables
+uv run python -m anveshan.ingest.gate     --split dev --all-modes   # kept/total per gate mode (descriptive)
+uv run python -m anveshan.ingest.debug_video --split dev --videos Stealing091_x264   # boxes + tracks + motion
+```
+
+Outputs go to `data/perception/<video_id>/` and logs to `data/perception/_runs/`. Settings are under
+`perception`, `windows` and `gate` in `configs/default.yaml`; see `docs/decisions/0005`.

@@ -1,0 +1,14 @@
+# ByteTrack settings for Anveshan stage 1 (detections sampled at perception.sample_fps, default 5 fps).
+# Read by anveshan.ingest.detect, which builds an ultralytics BYTETracker from it directly.
+#
+# track_buffer is NOT set here. In ultralytics 8.4.230, BYTETracker uses `max_frames_lost = track_buffer`
+# with no frame-rate scaling, and counts it in tracker updates (= sampled frames), not seconds. The code
+# therefore sets track_buffer = round(perception.tracker.lost_track_s * perception.sample_fps)
+# (2 s * 5 fps = 10), so the two settings can never disagree. The effective value is saved in meta.json.
+
+tracker_type: bytetrack
+track_high_thresh: 0.25 # first-stage match threshold (same as Ultralytics default)
+track_low_thresh: 0.1 # second-stage threshold: weak boxes that can extend an existing track but never start one
+new_track_thresh: 0.25 # start a new track if an unmatched detection is at least this confident
+match_thresh: 0.8 # IoU-cost threshold for association
+fuse_score: true # fold detection confidence into the matching cost

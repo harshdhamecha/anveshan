@@ -7,6 +7,9 @@ paths:
   cache: data/cache               # decoded frames, tracker output, intermediate artifacts
   index: data/index               # SQLite event database and FAISS vector index
   eval: eval                      # versioned eval files (video lists, questions)
+  eval_videos: data/raw/ucf-crime # eval video copies: <eval_videos>/<split>/<category>/<video>.mp4
+  perception: data/perception     # stage-1 outputs: per-video frames/detections/tracks/windows
+  models: data/models             # local model weights (e.g. YOLO .pt files)
 
 vllm:
   base_url: http://localhost:8000/v1   # OpenAI-compatible vLLM endpoint, served from a separate environment
@@ -24,12 +27,56 @@ models:
     name: BAAI/bge-small-en-v1.5  # text embedding model for event captions (FAISS)
 
 indexing:
-  tracker_fps: 5                  # frames per second sampled for YOLO + ByteTrack
-  window_seconds: 8               # length of each captioning window
-  window_overlap_seconds: 2       # overlap between consecutive windows
-  heartbeat_seconds: 30           # emit a caption at least this often, even when nothing changes
   frames_per_window: 4            # frames sent to the VLM per window
   max_resolution: 768             # longest side (px) of frames sent to the VLM
+
+perception:                       # stage 1: raw per-frame signals (expensive pass; cached by config hash)
+  sample_fps: 5                   # frames per second sampled for motion, YOLO and ByteTrack
+  motion:
+    blur_ksize: 5                 # Gaussian blur kernel (odd) applied before motion, suppresses compression noise
+    diff_pixel_threshold: 25      # 0-255; a pixel "moved" if |frame - previous frame| exceeds this
+    mog2_history: 500             # MOG2: number of sampled frames in the background model
+    mog2_var_threshold: 16        # MOG2: squared distance to call a pixel foreground
+    mog2_warmup_s: 2.0            # MOG2 output in the first seconds is unreliable; flagged, not dropped
+    open_ksize: 3                 # morphological opening (odd) on the MOG2 mask to remove speckle
+  overlay:                        # on-screen clock mask, excluded from all motion signals
+    auto: true                    # detect a burned-in clock automatically
+    diff_threshold: 25            # 0-255, on unblurred frames (digits are ~6 px; blur hides their changes)
+    edge_band_frac: 0.25          # only search the top and bottom bands of the frame (fraction of height)
+    min_change_rate: 0.3          # clock candidate if it changes in >= this share of 1 s comparisons
+    max_ring_change_rate: 0.1     # ...and the area around its box is static (median change rate below this)
+    min_tick_score: 0.6           # ...and it "ticks": 1.0 = changes once per second, ~sample_fps = continuous motion
+    max_tick_score: 1.75
+    pad_px: 4                     # padding around each accepted box (covers neighbouring digits)
+    manual:                       # rectangles [x1, y1, x2, y2] in pixels, always masked
+      global: []
+      per_video: {}               # e.g. Robbery048_x264: [[0, 220, 120, 240]]
+  detector:
+    model: yolo11m.pt             # file in paths.models
+    imgsz: 640                    # inference size (320x240 sources are upscaled)
+    batch_size: 16                # frames per YOLO forward pass (tracking stays sequential)
+    store_conf: 0.25              # detections below this are not stored (gates use stricter thresholds)
+    device: cuda:0
+  tracker:
+    config: configs/trackers/bytetrack_5fps.yaml
+    lost_track_s: 2.0             # a lost track survives this long; track_buffer = round(lost_track_s * sample_fps)
+
+windows:                          # derived from stored per-frame tables; changing these needs no re-decode
+  length_s: 8.0                   # W
+  stride_s: 6.0                   # S; events up to W - S seconds long fit entirely inside some window
+  min_window_s: 2.0               # drop a shorter final window, unless it is the only one
+
+gate:                             # which windows go to the vision model; a pure function of the windows table
+  mode: motion_and_detector       # none | motion | detector | motion_and_detector
+  heartbeat: true                 # also keep one window every heartbeat_s (all modes except none)
+  heartbeat_s: 30.0
+  motion:
+    signal: diff_frac_p90         # any window motion column, e.g. diff_frac_p90, mog2_frac_max
+    threshold: 0.005              # 0.5% of pixels ~ one small distant person (~380 px at 320x240) changing in >=1 of 10 frames
+  detector:
+    classes: [person, bicycle, car, motorcycle, bus, truck]
+    min_frames: 2                 # class must appear in at least this many frames of the window
+    min_conf: 0.4                 # detection confidence used when counting objects in windows
 
 agent:
   max_steps: 8                    # maximum tool-call iterations per question
