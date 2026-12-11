@@ -21,7 +21,12 @@ import numpy as np
 import polars as pl
 
 from anveshan.config import MOTION_SIGNALS, load_settings
-from anveshan.ingest.runlog import perception_root, start_run, write_parquet_atomic
+from anveshan.ingest.runlog import (
+    grid_tag,
+    perception_root,
+    start_run,
+    write_parquet_atomic,
+)
 from anveshan.ingest.schemas import CLASS_STAT
 from anveshan.ingest.videos import load_videos
 
@@ -168,7 +173,7 @@ def main(argv=None) -> int:
                                      (("length_s", args.window), ("stride_s", args.stride)) if v})
     w = type(w).model_validate(w.model_dump())  # re-run validation (stride <= length)
     base = perception_root(s, args.model)
-    start_run(s.paths.runs, "windows", base.name)
+    start_run(s.paths.runs, "windows", base.name, grid_tag(w.length_s, w.stride_s))
     entries = load_videos(s, args.split, args.videos)
     name = windows_filename(w.length_s, w.stride_s)
     total, missing = 0, []

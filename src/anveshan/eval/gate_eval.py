@@ -12,7 +12,7 @@ gate settings is run through Stage 1's own select_windows, and each setting is s
 - skip rate: share of windows dropped (pooled over all videos); kept seconds for cross-grid cost
 - grid ceiling: recall with mode `none` (losses caused by the grid itself, not the gate)
 
-The tool reports; it never picks a gate. Outputs go to runs/gate_eval/<timestamp>_<git hash>/.
+The tool reports; it never picks a gate. Outputs go to runs/gate_eval/<timestamp>_<git short hash>/.
 """
 
 import argparse
@@ -54,6 +54,7 @@ from anveshan.ingest.runlog import (
     git_info,
     package_versions,
     perception_root,
+    start_run,
     write_json_atomic,
 )
 from anveshan.ingest.videos import VideoEntry, load_videos, video_list_path
@@ -102,24 +103,6 @@ def timed(timings: dict, step: str):
     yield
     timings[step] = round(time.perf_counter() - t0, 2)
     log.info("step %s: %.2f s", step, timings[step])
-
-
-def setup_run(out_dir: Path) -> tuple[Path, str]:
-    """runs/gate_eval/<YYYYmmdd-HHMMSS>_<git short hash>/ with console + file logging."""
-    commit = (git_info().get("commit") or "nogit")[:7]
-    run_id = f"{datetime.datetime.now():%Y%m%d-%H%M%S}_{commit}"
-    run_dir = out_dir / run_id
-    run_dir.mkdir(parents=True, exist_ok=True)
-    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%H:%M:%S")
-    root = logging.getLogger()
-    root.setLevel(logging.INFO)
-    for h in list(root.handlers):
-        root.removeHandler(h)
-    for h in (logging.StreamHandler(), logging.FileHandler(run_dir / "gate_eval.log")):
-        h.setFormatter(fmt)
-        root.addHandler(h)
-    logging.getLogger("matplotlib").setLevel(logging.WARNING)
-    return run_dir, run_id
 
 
 def write_csv(df: pl.DataFrame, path: Path) -> None:
@@ -332,7 +315,8 @@ def main(argv=None) -> int:
               "gate choice", file=sys.stderr)
         return 2
 
-    run_dir, run_id = setup_run(ge.output_dir)
+    run_dir = start_run(settings.paths.runs, "gate_eval")
+    run_id = run_dir.name
     test_warning = None
     if args.split == "test":
         test_warning = ("EVALUATING ON TEST: report only; do not use these numbers to choose or "

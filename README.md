@@ -65,5 +65,27 @@ uv run python -m anveshan.ingest.debug_video --split dev --videos Stealing091_x2
 ```
 
 Outputs go to `data/perception/<model>/<video_id>/` (e.g. `yolo11m`; pick another with `--model yolo11l.pt`
-on any of the four commands) and logs to `runs/`. Settings are under
+on any of the four commands) and logs to `runs/<command>/<timestamp>_<git hash>_<model>[_W<W>_S<S>]/`. Settings are under
 `perception`, `windows` and `gate` in `configs/default.yaml`; see `docs/decisions/0005`.
+
+### 4. Stage 2: window captions
+
+Needs vLLM serving Qwen (`serving/serve.sh vl8b`) and `GEMINI_API_KEY` in `.env`.
+
+```bash
+uv run python -m anveshan.caption --model qwen   --split dev        # captions every 8/6 window (cached per window)
+uv run python -m anveshan.caption --model gemini --split dev        # cost guard: asks for --yes above $2
+uv run python -m anveshan.caption.viewer --split dev                # runs/captioning/viewer/index.html
+```
+
+Both models read the same 2 fps clips (`data/clips/model/`). Captions are cached per window in
+`data/captions/<model>/W8_S6/<video_id>/`. Consolidated `events.parquet` and `windows.parquet`
+go next to them. Logs and `ops_summary.csv` go to
+`runs/captioning/<timestamp>_<git hash>_<model>_W8_S6/`.
+
+- **Other grids:** `--window 4 --stride 3`.
+- **Gating:** `--gate config` applies the `gate:` block; the default `none` captions every window.
+- **Re-captioning:** `--force` ignores the cache, which is needed after a vLLM server change.
+- **Test split:** refused unless `--allow-test` is given.
+
+Settings are under `captioning` in `configs/default.yaml`; see `docs/decisions/0007`.

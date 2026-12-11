@@ -1,7 +1,7 @@
 # 0003: Frames per window and token budget for captioning
 
-- **Date:** 2026-12-08 (baseline measured), decision pending
-- **Status:** Open: decide on Dec 9 before building the indexing pipeline
+- **Date:** 2026-12-08 (baseline measured), closed 2026-12-11
+- **Status:** Closed by [0007](0007-captioning-input-and-schema.md)
 
 ## Context
 
@@ -34,8 +34,11 @@ Also try `Qwen/Qwen3-VL-8B-Instruct-FP8` (`serve.sh vl8b`, `--max-model-len 8192
 
 ## Decision
 
-TODO: chosen frames per window, resolution and window length, with the reason.
+See [0007](0007-captioning-input-and-schema.md): 8 s windows with a 6 s stride, 2 fps (16 frames), native 320×240.
+Qwen3-VL-8B-FP8 uses 998 prompt tokens per window, well within `--max-model-len 8192`. The config table above was
+not filled in; 0007's probes replace it.
 
 ## Consequences
 
-TODO: projected indexing time per hour of footage, and for the 122 evaluation videos (3.9 hours, see 0004), for each vision model.
+See 0007: 137 s (Qwen) and 294 s (Gemini) of run time per footage hour, which is about 9 and 19 minutes for the
+122 eval videos.

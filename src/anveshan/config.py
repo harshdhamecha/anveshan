@@ -2,7 +2,7 @@
 
 Loads configs/default.yaml and .env into a single Pydantic settings object.
 
-Implemented sections: paths, perception, windows, gate (stage 1), eval.gate_eval. The other sections (vllm, models,
+Implemented sections: paths, perception, windows, gate (stage 1), captioning (stage 2), eval.gate_eval. The other sections (vllm, models,
 indexing, agent, eval) are still stubs and are ignored when loading; they will be filled in by the
 stages that use them.
 
@@ -13,7 +13,7 @@ use the ANVESHAN_ prefix and "__" for nesting, e.g. ANVESHAN_PERCEPTION__DETECTO
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -43,6 +43,8 @@ class PathsSettings(BaseModel):
     perception: Path
     models: Path
     runs: Path
+    clips: Path = Path("data/clips")
+    captions: Path = Path("data/captions")
 
     @field_validator("*")
     @classmethod
@@ -178,6 +180,63 @@ class GateSettings(BaseModel):
     detector: GateDetectorSettings = Field(default_factory=GateDetectorSettings)
 
 
+# ---------------------------------------------------------------- captioning (stage 2)
+
+
+class GridSettings(BaseModel):
+    length_s: float = Field(8.0, gt=0)
+    stride_s: float = Field(6.0, gt=0)
+
+
+class QwenCaptionSettings(BaseModel):
+    tag: str = "qwen3vl8b-fp8"
+    model: str = "Qwen/Qwen3-VL-8B-Instruct-FP8"
+    base_url: str = "http://localhost:8000/v1"
+    concurrency: int = Field(16, ge=1)
+    server_video_fps: float = Field(2.0, gt=0)
+    # Passed through to the chat completion unchanged; empty means the server applies the
+    # model's own generation_config defaults (forcing temperature=0 caused repetition loops).
+    sampling: dict[str, float | int] = Field(default_factory=dict)
+    timeout_s: float = Field(180.0, gt=0)
+    # Abandon (and retry once) an attempt that emits this many whitespace characters in a row.
+    max_whitespace_run: int = Field(64, ge=8)
+
+
+class GeminiCaptionSettings(BaseModel):
+    tag: str = "gemini-3.8-flash"
+    model: str = "gemini-3.8-flash"
+    media_resolution: Literal[
+        "MEDIA_RESOLUTION_LOW", "MEDIA_RESOLUTION_MEDIUM", "MEDIA_RESOLUTION_HIGH"
+    ] = "MEDIA_RESOLUTION_LOW"
+    thinking_budget: int | None = 0
+    thinking_level: Literal["MINIMAL", "LOW", "MEDIUM", "HIGH"] | None = None
+    concurrency: int = Field(8, ge=1)
+    max_retries: int = Field(5, ge=0)
+    backoff_base_s: float = Field(2.0, gt=0)
+    timeout_s: float = Field(120.0, gt=0)
+    price_input_per_mtok: float = Field(ge=0)  # no default: prices must come from config
+    price_output_per_mtok: float = Field(ge=0)
+    cost_confirm_usd: float = Field(2.0, ge=0)
+
+    @model_validator(mode="after")
+    def _one_thinking_knob(self) -> "GeminiCaptionSettings":
+        if (self.thinking_budget is None) == (self.thinking_level is None):
+            raise ValueError("set exactly one of gemini.thinking_budget and gemini.thinking_level")
+        return self
+
+
+class CaptioningSettings(BaseModel):
+    fps: float = Field(2.0, gt=0, le=30)
+    clip_crf: int = Field(18, ge=0, le=51)
+    max_events: int = Field(5, ge=1)
+    max_tokens: int = Field(768, gt=0)
+    prompt_version: int = Field(1, ge=1)
+    grid: GridSettings = Field(default_factory=GridSettings)
+    windows_from: str = "yolo11m.pt"
+    qwen: QwenCaptionSettings = Field(default_factory=QwenCaptionSettings)
+    gemini: GeminiCaptionSettings
+
+
 # ---------------------------------------------------------------- not implemented yet (stubs)
 
 
@@ -216,7 +275,6 @@ class GateEvalSettings(BaseModel):
 
     annotations: GateEvalAnnotations
     sweep: Path
-    output_dir: Path
     grids: list[str] = Field(default_factory=lambda: ["8/6", "4/3"])  # "W/S" in seconds
     detectors: list[str] = Field(default_factory=lambda: ["yolo11m.pt", "yolo11l.pt"])
     recall_tau: float = Field(0.5, gt=0, le=1)
@@ -226,7 +284,7 @@ class GateEvalSettings(BaseModel):
     duration_buckets_s: list[float] = Field(default_factory=lambda: [2.0, 8.0])
     timeline_sentence_chars: int = Field(60, gt=0)
 
-    @field_validator("sweep", "output_dir")
+    @field_validator("sweep")
     @classmethod
     def _absolute(cls, v: Path) -> Path:
         return v if v.is_absolute() else ROOT / v
@@ -246,6 +304,9 @@ class Settings(BaseSettings):
     windows: WindowsSettings = Field(default_factory=WindowsSettings)
     gate: GateSettings = Field(default_factory=GateSettings)
     eval: EvalSettings = Field(default_factory=EvalSettings)
+    captioning: CaptioningSettings | None = None
+    # From .env (GEMINI_API_KEY, no prefix). SecretStr keeps it out of reprs and logs.
+    gemini_api_key: SecretStr | None = Field(None, validation_alias="GEMINI_API_KEY")
 
     model_config = SettingsConfigDict(
         yaml_file=DEFAULT_CONFIG,

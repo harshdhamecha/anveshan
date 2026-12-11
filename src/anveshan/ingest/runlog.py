@@ -1,4 +1,8 @@
-"""Shared helpers for stage-1 CLIs: run folders, logging, atomic writes, reproducibility info."""
+"""Shared helpers for CLIs: run folders, logging, atomic writes, reproducibility info.
+
+Run folders: runs/<command>/<timestamp>_<git short hash>[_<model>][_W<W>_S<S>]/, e.g.
+runs/windows/20261211-101500_00491d5_yolo11m_W8_S6/.
+"""
 
 import datetime
 import json
@@ -21,11 +25,36 @@ def perception_root(settings: Settings, model: str | None = None) -> Path:
     return settings.paths.perception / Path(model or settings.perception.detector.model).stem
 
 
-def start_run(runs_dir: Path, command: str, tag: str | None = None) -> Path:
-    """Create <runs_dir>/<timestamp>_<command>[_<tag>]/ and log to console + <command>.log there."""
+def grid_tag(length: float, stride: float) -> str:
+    """'W8_S6': the window grid, as used in run folder names and windows_W{W}_S{S}.parquet."""
+    return f"W{length:g}_S{stride:g}"
+
+
+def new_run_dir(runs_dir: Path, command: str, *tags: str | None) -> Path:
+    """Create <runs_dir>/<command>/<YYYYmmdd-HHMMSS>_<git short hash>[_<tag>...]/ and return it.
+
+    One folder per command keeps runs of different steps apart; the git hash ties a run to the
+    code that produced it. Two runs started in the same second never share a folder (their logs
+    used to be appended into one file): the second gets a -2 suffix, the third -3, and so on.
+    """
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    run_dir = runs_dir / "_".join(x for x in (stamp, command, tag) if x)
-    run_dir.mkdir(parents=True, exist_ok=True)
+    commit = (git_info().get("commit") or "nogit")[:7]
+    base = "_".join(x for x in (stamp, commit, *tags) if x)
+    parent = runs_dir / command
+    parent.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        run_dir = parent / (base if n == 1 else f"{base}-{n}")
+        try:
+            run_dir.mkdir()  # atomic: fails if another run already took this name
+            return run_dir
+        except FileExistsError:
+            n += 1
+
+
+def start_run(runs_dir: Path, command: str, *tags: str | None) -> Path:
+    """New run folder (see new_run_dir) with logging to console + <command>.log inside it."""
+    run_dir = new_run_dir(runs_dir, command, *tags)
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%H:%M:%S")
     root = logging.getLogger()
     root.setLevel(logging.INFO)
@@ -34,7 +63,7 @@ def start_run(runs_dir: Path, command: str, tag: str | None = None) -> Path:
     for h in (logging.StreamHandler(), logging.FileHandler(run_dir / f"{command}.log")):
         h.setFormatter(fmt)
         root.addHandler(h)
-    for noisy in ("ultralytics",):
+    for noisy in ("ultralytics", "matplotlib"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     return run_dir
 

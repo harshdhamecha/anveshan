@@ -9,8 +9,10 @@ paths:
   eval: eval                      # versioned eval files (video lists, questions)
   eval_videos: data/raw/ucf-crime # eval video copies: <eval_videos>/<split>/<category>/<video>.mp4
   perception: data/perception     # stage-1 outputs: <model>/<video_id>/ frames/detections/tracks/windows
-  runs: runs                      # run logs and summaries: <timestamp>_<command>[_<model>]/
+  runs: runs                      # run logs and outputs: <command>/<timestamp>_<git hash>[_<model>][_W<W>_S<S>]/
   models: data/models             # local model weights (e.g. YOLO .pt files)
+  clips: data/clips               # stage-2 clips: model/<grid>/fps<f>/<video>/<idx>.mp4 and preview/<grid>/<video>/<idx>.mp4
+  captions: data/captions         # stage-2 caption cache: <model_tag>/<grid>/<video_id>/<idx>.json + consolidated parquet
 
 vllm:
   base_url: http://localhost:8000/v1   # OpenAI-compatible vLLM endpoint, served from a separate environment
@@ -79,6 +81,40 @@ gate:                             # which windows go to the vision model; a pure
     min_frames: 2                 # class must appear in at least this many frames of the window
     min_conf: 0.4                 # detection confidence used when counting objects in windows
 
+captioning:                       # stage 2: one VLM call per window -> structured events (anveshan.caption)
+  fps: 2                          # frames per second sent to every model (8 s window = 16 frames); see decision 0003
+  clip_crf: 18                    # libx264 quality of the model-input clip (lower = closer to the source frames)
+  max_events: 5                   # schema cap on events per window
+  max_tokens: 768                 # output token cap; ~5 events x ~90 tokens + scene. Hitting it is recorded as a failure
+  prompt_version: 1               # docs/prompts/caption_v<N>.md; any edit means a new version file
+  grid: {length_s: 8.0, stride_s: 6.0}   # default grid (decision from the gate eval); others via --window/--stride
+  windows_from: yolo11m.pt        # whose Stage 1 windows table to read (grids are detector-independent)
+  qwen:
+    tag: qwen3vl8b-fp8            # folder name under paths.captions
+    model: Qwen/Qwen3-VL-8B-Instruct-FP8   # must be listed by <base_url>/models (serving/serve.sh vl8b)
+    base_url: http://localhost:8000/v1
+    concurrency: 16               # = vLLM --max-num-seqs
+    server_video_fps: 2           # vLLM's Qwen3-VL loader samples videos at this fps (its default; the server
+                                  # rejects per-request overrides). Must equal captioning.fps, or frames are dropped
+    sampling: {}                  # empty = the model's generation_config defaults (temperature=0 caused loops)
+    timeout_s: 180
+    max_whitespace_run: 64        # abort + retry an attempt stuck emitting whitespace (vLLM's JSON grammar allows
+                                  # unlimited whitespace; banning it server-side made Qwen return no events at all)
+  gemini:
+    tag: gemini-3.8-flash
+    model: gemini-3.8-flash       # pinned ID; the API's reported version is recorded in every run manifest
+    media_resolution: MEDIA_RESOLUTION_LOW   # 63 tokens/frame measured (HIGH: 266); never rely on the API default
+    thinking_budget: 0            # lowest setting gemini-3.8-flash accepts (MINIMAL level is rejected); it still
+                                  # thinks ~15-85 tokens per call (probe, 2026-12-11), billed as output
+    thinking_level: null          # alternative to thinking_budget (LOW/MEDIUM/HIGH); set only one
+    concurrency: 8
+    max_retries: 5                # on 429 / 5xx, exponential backoff with jitter
+    backoff_base_s: 2.0
+    timeout_s: 120
+    price_input_per_mtok: 0.75    # USD per million input tokens (paid tier, 2026-12-11)
+    price_output_per_mtok: 3.75   # USD per million output tokens; thinking tokens are counted as output
+    cost_confirm_usd: 2.0         # runs estimated above this need --yes
+
 agent:
   max_steps: 8                    # maximum tool-call iterations per question
   max_tokens_per_question: 16000  # token budget across all steps for one question
@@ -107,7 +143,6 @@ eval:
       dev: data/annotations/uca/dev_v1.json
       test: data/annotations/uca/test_v1.json
     sweep: configs/sweeps/gate_v1.yaml
-    output_dir: runs/gate_eval    # <output_dir>/<timestamp>_<git short hash>/
     grids: ["8/6", "4/3"]         # window length / stride in seconds
     detectors: [yolo11m.pt, yolo11l.pt]
     recall_tau: 0.5               # main metric: an event is found if >= this share of it is covered

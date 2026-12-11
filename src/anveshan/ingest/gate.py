@@ -15,7 +15,7 @@ import typing
 import polars as pl
 
 from anveshan.config import GateMode, GateSettings, load_settings
-from anveshan.ingest.runlog import perception_root, start_run
+from anveshan.ingest.runlog import grid_tag, perception_root, start_run
 from anveshan.ingest.videos import load_videos
 from anveshan.ingest.windows import windows_filename
 
@@ -115,7 +115,7 @@ def main(argv=None) -> int:
     W = args.window or s.windows.length_s
     S = args.stride or s.windows.stride_s
     base = perception_root(s, args.model)
-    start_run(s.paths.runs, "gate", base.name)
+    start_run(s.paths.runs, "gate", base.name, grid_tag(W, S))
 
     frames, missing = [], []
     for e in load_videos(s, args.split, args.videos):
