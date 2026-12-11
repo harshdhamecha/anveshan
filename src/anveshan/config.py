@@ -2,7 +2,7 @@
 
 Loads configs/default.yaml and .env into a single Pydantic settings object.
 
-Implemented sections: paths, perception, windows, gate (stage 1). The other sections (vllm, models,
+Implemented sections: paths, perception, windows, gate (stage 1), eval.gate_eval. The other sections (vllm, models,
 indexing, agent, eval) are still stubs and are ignored when loading; they will be filled in by the
 stages that use them.
 
@@ -201,8 +201,40 @@ class AgentSettings(BaseModel):
     pass
 
 
+class GateEvalAnnotations(BaseModel):
+    dev: Path
+    test: Path
+
+    @field_validator("*")
+    @classmethod
+    def _absolute(cls, v: Path) -> Path:
+        return v if v.is_absolute() else ROOT / v
+
+
+class GateEvalSettings(BaseModel):
+    """anveshan.eval.gate_eval: how well each gate setting keeps UCA events (recall vs skip rate)."""
+
+    annotations: GateEvalAnnotations
+    sweep: Path
+    output_dir: Path
+    grids: list[str] = Field(default_factory=lambda: ["8/6", "4/3"])  # "W/S" in seconds
+    detectors: list[str] = Field(default_factory=lambda: ["yolo11m.pt", "yolo11l.pt"])
+    recall_tau: float = Field(0.5, gt=0, le=1)
+    targets: list[float] = Field(default_factory=lambda: [0.95, 0.98, 0.99])
+    full_tolerance_s: float = Field(0.05, ge=0)
+    duration_mismatch_s: float = Field(1.0, ge=0)
+    duration_buckets_s: list[float] = Field(default_factory=lambda: [2.0, 8.0])
+    timeline_sentence_chars: int = Field(60, gt=0)
+
+    @field_validator("sweep", "output_dir")
+    @classmethod
+    def _absolute(cls, v: Path) -> Path:
+        return v if v.is_absolute() else ROOT / v
+
+
 class EvalSettings(BaseModel):
-    pass
+    # Only the keys used by typed code are modelled; eval.selection etc. are read by scripts.
+    gate_eval: GateEvalSettings | None = None
 
 
 # ---------------------------------------------------------------- root
@@ -213,6 +245,7 @@ class Settings(BaseSettings):
     perception: PerceptionSettings = Field(default_factory=PerceptionSettings)
     windows: WindowsSettings = Field(default_factory=WindowsSettings)
     gate: GateSettings = Field(default_factory=GateSettings)
+    eval: EvalSettings = Field(default_factory=EvalSettings)
 
     model_config = SettingsConfigDict(
         yaml_file=DEFAULT_CONFIG,

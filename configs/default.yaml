@@ -102,3 +102,17 @@ eval:
     dev_small: 1                                   # dev videos otherwise
     dev_threshold: 5
     dev_normal: 8                                  # dev videos for Normal (taken from test/val-annotated ones)
+  gate_eval:                      # anveshan.eval.gate_eval: gate recall vs skip rate against UCA
+    annotations:                  # UCA annotations per split (written by scripts/select_videos.py)
+      dev: data/annotations/uca/dev_v1.json
+      test: data/annotations/uca/test_v1.json
+    sweep: configs/sweeps/gate_v1.yaml
+    output_dir: runs/gate_eval    # <output_dir>/<timestamp>_<git short hash>/
+    grids: ["8/6", "4/3"]         # window length / stride in seconds
+    detectors: [yolo11m.pt, yolo11l.pt]
+    recall_tau: 0.5               # main metric: an event is found if >= this share of it is covered
+    targets: [0.95, 0.98, 0.99]   # recall@tau targets for "best setting at target"
+    full_tolerance_s: 0.05        # recall_full: uncovered seconds tolerated (float error)
+    duration_mismatch_s: 1.0      # flag videos whose UCA duration differs from the decoded one by more
+    duration_buckets_s: [2.0, 8.0]  # event-duration buckets: <2 s, 2-8 s, >8 s
+    timeline_sentence_chars: 60   # sentences are truncated to this in timeline legends

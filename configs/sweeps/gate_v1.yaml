@@ -1,0 +1,52 @@
+# Gate sweep v1 for anveshan.eval.gate_eval. The same settings are applied to every variant
+# (grid x detector model). Each block is expanded as a cross-product of its list-valued keys.
+#
+# Motion thresholds are given as `quantile`: the threshold is that percentile of the signal over
+# all dev windows of the grid (computed from dev even when evaluating test). A window passes when
+# signal > threshold, so quantile q drops roughly q% of windows before heartbeat - this spreads the
+# settings evenly along the skip-rate axis whatever the signal's units.
+#
+# Heartbeat is swept only where the gate is aggressive (q >= 50, min_frames 2): at low thresholds
+# the gate already keeps almost every window and the heartbeat changes nothing.
+# Mode `none` ignores the heartbeat (select_windows keeps everything), so it appears once.
+version: 1
+
+class_sets:
+  pv: [person, bicycle, car, motorcycle, bus, truck]                    # people and vehicles
+  pva: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse]  # + common animals
+
+blocks:
+  - mode: none                                                           # 1 (reference)
+
+  - mode: motion                                                         # 15
+    signal: [diff_frac_p90, mog2_frac_p90, diff_frac_max]
+    quantile: [10, 25, 50, 75, 90]
+    heartbeat: [false]
+
+  - mode: motion                                                         # 9
+    signal: [diff_frac_p90, mog2_frac_p90, diff_frac_max]
+    quantile: [50, 75, 90]
+    heartbeat: [true]
+
+  - mode: detector                                                       # 18
+    min_conf: [0.3, 0.4, 0.5]
+    min_frames: [1, 2, 3]
+    classes: [pv, pva]
+    heartbeat: [false]
+
+  - mode: detector                                                       # 6
+    min_conf: [0.3, 0.4, 0.5]
+    min_frames: [2]
+    classes: [pv, pva]
+    heartbeat: [true]
+
+  - mode: motion_and_detector                                            # 8
+    signal: [diff_frac_p90]
+    quantile: [25, 50]
+    detector:                     # the default detector config, and the most permissive one
+      - {min_conf: 0.4, min_frames: 2, classes: pv}
+      - {min_conf: 0.3, min_frames: 1, classes: pva}
+    heartbeat: [false, true]
+
+# Also evaluate the exact `gate:` block of configs/default.yaml (absolute threshold), ID "default".
+include_default: true                                                    # 1  -> 58 total
