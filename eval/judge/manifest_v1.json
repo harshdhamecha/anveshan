@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "created_by": "anveshan.eval.judge_select sample",
+  "git": {
+    "commit": "8eba9aa3c21b66dad426fc2a1875eb75a08817b5",
+    "dirty": true
+  },
+  "seed": 42,
+  "config": {
+    "seed": 42,
+    "grid": "8/6",
+    "annotations": "/home/harsh/projects/anveshan/data/annotations/uca/dev_v1.json",
+    "sentence_labels": "/home/harsh/projects/anveshan/eval/judge/sentence_labels_v1.csv",
+    "version": 1,
+    "n_total": 40,
+    "n_crime": 32,
+    "n_normal": 8,
+    "min_per_category": 2,
+    "max_per_video": 3,
+    "min_short": 6,
+    "short_s": 2.0,
+    "min_overlap_s": 1.0,
+    "projection_calls": 1600,
+    "agreement_floor": 0.85,
+    "consistency_floor": 0.95,
+    "bias_ratio": 2.0,
+    "tie_items": 2
+  },
+  "captioning_models": [
+    "qwen3vl8b-fp8",
+    "gemini-3.8-flash"
+  ],
+  "sentence_labels": {
+    "file": "eval/judge/sentence_labels_v1.csv",
+    "sha256": "d064cbcca0fc6ef61c9707a75aadab4f0a17649f64e40983e79052bd2a033f29",
+    "provenance": "Labelled by Claude Code (claude-opus-5-5) from the sentence text only, in-session, without any API call, using the Step 1a rule of docs/prompts/stage3a-judge-selection-prompt.md: `crime` only if the wording describes the abnormal act itself; build-up and aftermath are `other`."
+  },
+  "sample_notes": {
+    "crime_usable": 37,
+    "crime_usable_within_video_cap": 31,
+    "crime_taken": 31,
+    "normal_taken": 9,
+    "crime_shortfall_filled_with_normal": 1,
+    "categories_below_min": {
+      "RoadAccidents": 1,
+      "Stealing": 1,
+      "Burglary": 1,
+      "Abuse": 1,
+      "Shoplifting": 1
+    },
+    "short_events": 0,
+    "short_swaps": 0,
+    "short_events_available": 0
+  },
+  "items_with_failed_windows": 3,
+  "failed_windows_shown": 4,
+  "uca_checks": {
+    "events_used": 239,
+    "clipped_to_video": {
+      "count": 1,
+      "events": [
+        {
+          "video_id": "Assault035_x264",
+          "event_idx": 2,
+          "start": 22.4,
+          "end": 30.0,
+          "clipped_start": 22.4,
+          "clipped_end": 29.9
+        }
+      ]
+    },
+    "excluded_end_le_start": {
+      "count": 0,
+      "events": []
+    }
+  },
+  "files": {
+    "sample_v1.csv": "38a7ce6c9baaad0840f53e809407aa271ee7669f86fe48f481a24533fb7fd2ba",
+    "items_v1.jsonl": "ba57343eebf60fbd937178681ab8cfd4a6164d7df53e0b981d000a5e8a74838c",
+    "items_key_v1.csv": "77d66acd2be5d2a126431e948fcb07bece5328c8baee1d0bc85cc54c8e6bc627"
+  }
+}

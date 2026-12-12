@@ -2,7 +2,8 @@
 
 Loads configs/default.yaml and .env into a single Pydantic settings object.
 
-Implemented sections: paths, perception, windows, gate (stage 1), captioning (stage 2), eval.gate_eval. The other sections (vllm, models,
+Implemented sections: paths, perception, windows, gate (stage 1), captioning (stage 2), judge (stage 3a),
+eval.gate_eval, eval.judge_select. The other sections (vllm, models,
 indexing, agent, eval) are still stubs and are ignored when loading; they will be filled in by the
 stages that use them.
 
@@ -45,6 +46,7 @@ class PathsSettings(BaseModel):
     runs: Path
     clips: Path = Path("data/clips")
     captions: Path = Path("data/captions")
+    judge: Path = Path("data/judge")
 
     @field_validator("*")
     @classmethod
@@ -237,6 +239,51 @@ class CaptioningSettings(BaseModel):
     gemini: GeminiCaptionSettings
 
 
+# ---------------------------------------------------------------- caption judge (stage 3a)
+
+
+class JudgeModelSettings(BaseModel):
+    """One judge model. Prices have no defaults: they must come from config."""
+
+    id: str                                   # exact API model ID
+    label: str                                # short name for reports and run files
+    provider: Literal["anthropic"] = "anthropic"   # an "openai" provider would be one more client class
+    # How thinking is switched off differs per model: Haiku 5.5 takes "disabled", Sonnet 5.5 rejects
+    # it and only offers "between_tools" (no tools in the request -> no thinking at all).
+    thinking: Literal["disabled", "between_tools"]
+    price_input_per_mtok: float = Field(ge=0)
+    price_output_per_mtok: float = Field(ge=0)
+    price_cache_read_per_mtok: float = Field(ge=0)
+    price_cache_write_per_mtok: float = Field(ge=0)
+
+
+class JudgeSettings(BaseModel):
+    prompt_version: int = Field(1, ge=1)
+    max_tokens: int = Field(300, gt=0)
+    # "xhigh"/"max" are excluded: with thinking off, both models only accept effort <= high.
+    effort: Literal["low", "medium", "high"] = "medium"
+    concurrency: int = Field(8, ge=1)
+    max_retries: int = Field(4, ge=0)
+    timeout_s: float = Field(60.0, gt=0)
+    cost_confirm_usd: float = Field(1.0, ge=0)
+    batch_discount: float = Field(0.5, gt=0, le=1)
+    models: list[JudgeModelSettings]
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> "JudgeSettings":
+        ids = [m.id for m in self.models]
+        if len(set(ids)) != len(ids) or len({m.label for m in self.models}) != len(ids):
+            raise ValueError("judge.models: ids and labels must be unique")
+        return self
+
+    def model(self, key: str) -> JudgeModelSettings:
+        """Look a judge up by id or label."""
+        for m in self.models:
+            if key in (m.id, m.label):
+                return m
+        raise KeyError(f"no judge {key!r} in judge.models")
+
+
 # ---------------------------------------------------------------- not implemented yet (stubs)
 
 
@@ -290,9 +337,47 @@ class GateEvalSettings(BaseModel):
         return v if v.is_absolute() else ROOT / v
 
 
+class JudgeSelectSettings(BaseModel):
+    """anveshan.eval.judge_select: choose the caption judge on hand-labelled events."""
+
+    seed: int = 42
+    grid: str = "8/6"
+    annotations: Path
+    sentence_labels: Path
+    version: int = Field(1, ge=1)
+    labels_version: int = Field(1, ge=1)
+    relabel_version: int = Field(2, ge=1)
+    relabel_control_ratio: float = Field(1.0, ge=0)
+    n_total: int = Field(40, gt=0)
+    n_crime: int = Field(32, ge=0)
+    n_normal: int = Field(8, ge=0)
+    min_per_category: int = Field(2, ge=0)
+    max_per_video: int = Field(3, ge=1)
+    min_short: int = Field(6, ge=0)
+    short_s: float = Field(2.0, gt=0)
+    min_overlap_s: float = Field(1.0, gt=0)
+    projection_calls: int = Field(1600, gt=0)
+    agreement_floor: float = Field(0.85, ge=0, le=1)
+    consistency_floor: float = Field(0.95, ge=0, le=1)
+    bias_ratio: float = Field(2.0, ge=1)
+    tie_items: int = Field(2, ge=0)
+
+    @field_validator("annotations", "sentence_labels")
+    @classmethod
+    def _absolute(cls, v: Path) -> Path:
+        return v if v.is_absolute() else ROOT / v
+
+    @model_validator(mode="after")
+    def _sizes(self) -> "JudgeSelectSettings":
+        if self.n_crime + self.n_normal != self.n_total:
+            raise ValueError("eval.judge_select: n_crime + n_normal must equal n_total")
+        return self
+
+
 class EvalSettings(BaseModel):
     # Only the keys used by typed code are modelled; eval.selection etc. are read by scripts.
     gate_eval: GateEvalSettings | None = None
+    judge_select: JudgeSelectSettings | None = None
 
 
 # ---------------------------------------------------------------- root
@@ -305,8 +390,10 @@ class Settings(BaseSettings):
     gate: GateSettings = Field(default_factory=GateSettings)
     eval: EvalSettings = Field(default_factory=EvalSettings)
     captioning: CaptioningSettings | None = None
-    # From .env (GEMINI_API_KEY, no prefix). SecretStr keeps it out of reprs and logs.
+    judge: JudgeSettings | None = None
+    # From .env (no prefix). SecretStr keeps them out of reprs and logs.
     gemini_api_key: SecretStr | None = Field(None, validation_alias="GEMINI_API_KEY")
+    anthropic_api_key: SecretStr | None = Field(None, validation_alias="ANTHROPIC_API_KEY")
 
     model_config = SettingsConfigDict(
         yaml_file=DEFAULT_CONFIG,

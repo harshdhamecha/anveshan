@@ -13,6 +13,7 @@ paths:
   models: data/models             # local model weights (e.g. YOLO .pt files)
   clips: data/clips               # stage-2 clips: model/<grid>/fps<f>/<video>/<idx>.mp4 and preview/<grid>/<video>/<idx>.mp4
   captions: data/captions         # stage-2 caption cache: <model_tag>/<grid>/<video_id>/<idx>.json + consolidated parquet
+  judge: data/judge               # judge result cache: cache/<model_id>/<key>.json
 
 vllm:
   base_url: http://localhost:8000/v1   # OpenAI-compatible vLLM endpoint, served from a separate environment
@@ -115,6 +116,33 @@ captioning:                       # stage 2: one VLM call per window -> structur
     price_output_per_mtok: 3.75   # USD per million output tokens; thinking tokens are counted as output
     cost_confirm_usd: 2.0         # runs estimated above this need --yes
 
+judge:                            # caption judge (anveshan.eval.judge): does a set of captions describe a UCA sentence?
+  prompt_version: 1               # docs/prompts/judge_v<N>.md; any edit means a new version file
+  max_tokens: 300                 # output cap; the JSON answer is ~60-100 tokens. Hitting it is a failure
+  effort: medium                  # same for every judge (fair comparison); must be <= high while thinking is off
+  concurrency: 8                  # parallel requests per judge
+  max_retries: 4                  # SDK retries on 429/5xx/connection errors (separate from the 1 invalid-output retry)
+  timeout_s: 60
+  cost_confirm_usd: 1.0           # `run` needs --yes when the estimate is above this
+  batch_discount: 0.5             # Message Batches API price factor (used only for cost projections)
+  models:                         # one entry per judge; adding a judge is a config change
+    - id: claude-haiku-5-5        # exact API model ID (confirmed 2026-12-12)
+      label: haiku-5.5
+      provider: anthropic
+      thinking: disabled          # Haiku 5.5 accepts "disabled" at effort <= high
+      price_input_per_mtok: 0.10  # USD, prompts <= 100K tokens (confirmed 2026-12-12)
+      price_output_per_mtok: 0.50
+      price_cache_read_per_mtok: 0.01
+      price_cache_write_per_mtok: 0.125   # 5-minute TTL write = 1.25x input
+    - id: claude-sonnet-5-5
+      label: sonnet-5.5
+      provider: anthropic
+      thinking: between_tools     # Sonnet 5.5 rejects "disabled"; between_tools with no tools = no thinking
+      price_input_per_mtok: 2.0
+      price_output_per_mtok: 10.0
+      price_cache_read_per_mtok: 0.10
+      price_cache_write_per_mtok: 2.50
+
 agent:
   max_steps: 8                    # maximum tool-call iterations per question
   max_tokens_per_question: 16000  # token budget across all steps for one question
@@ -151,3 +179,25 @@ eval:
     duration_mismatch_s: 1.0      # flag videos whose UCA duration differs from the decoded one by more
     duration_buckets_s: [2.0, 8.0]  # event-duration buckets: <2 s, 2-8 s, >8 s
     timeline_sentence_chars: 60   # sentences are truncated to this in timeline legends
+  judge_select:                   # anveshan.eval.judge_select: pick the caption judge on 40 hand-labelled events
+    seed: 42
+    grid: "8/6"                   # captions grid used for the items
+    annotations: data/annotations/uca/dev_v1.json
+    sentence_labels: eval/judge/sentence_labels_v1.csv   # Step 1a crime/other labels
+    version: 1                    # eval/judge/*_v<N> files written/read by this run
+    labels_version: 1             # eval/judge/labels_v<N>.csv that `report` scores (2 = blind re-labels from `relabel`)
+    relabel_version: 2            # labels file the `relabel` page exports
+    relabel_control_ratio: 1.0    # agreed items mixed in per disputed item, so the blind pass can't tell them apart
+    n_total: 40
+    n_crime: 32                   # target; if fewer usable crime events exist, all are taken and normal events fill up
+    n_normal: 8                   # minimum normal-video events
+    min_per_category: 2
+    max_per_video: 3
+    min_short: 6                  # aim for at least this many events shorter than short_s
+    short_s: 2.0
+    min_overlap_s: 1.0            # a window counts if it overlaps the event by >= min(this, event duration)
+    projection_calls: 1600        # full dev caption-recall eval: ~400 events x 2 models x 2 grids
+    agreement_floor: 0.85         # flag both judges below this agreement
+    consistency_floor: 0.95       # flag a judge less self-consistent than this
+    bias_ratio: 2.0               # flag a judge whose errors favour one captioning model by more than this
+    tie_items: 2                  # within this many items of agreement -> prefer the cheaper judge

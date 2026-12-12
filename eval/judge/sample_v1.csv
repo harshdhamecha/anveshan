@@ -1,0 +1,41 @@
+event_id,video_id,event_idx,category,start,end,duration,sentence,label
+RoadAccidents123_x264#0,RoadAccidents123_x264,0,RoadAccidents,1.4,15.7,14.3,"When four people were crossing the road, a motorcycle going straight collided with a black car at the fork in the road, and the motorcycle was thrown out",crime
+Fighting039_x264#13,Fighting039_x264,13,Fighting,127.8,146.0,18.2,Several people beat each other and fell to the ground,crime
+Fighting039_x264#12,Fighting039_x264,12,Fighting,118.7,127.8,9.1,Several people had a fight in the upper left corner and fell to the ground.,crime
+Arson022_x264#4,Arson022_x264,4,Arson,37.5,49.9,12.4,The man took out a lighter and tried to light the Christmas tree but it did not light up.,crime
+Arson022_x264#6,Arson022_x264,6,Arson,81.3,106.0,24.7,The man walked down and tried to light a piece of paper but failed to light it.,crime
+Shooting046_x264#6,Shooting046_x264,6,Shooting,158.6,168.2,9.6,The man next to him took out his gun and shot around,crime
+Shooting039_x264#1,Shooting039_x264,1,Shooting,9.7,18.6,8.9,"A man in gray clothes pointed a gun at the man in black clothes from behind, and everyone else raised their hands.",crime
+Vandalism036_x264#1,Vandalism036_x264,1,Vandalism,14.3,18.2,3.9,The shirtless man glanced inside the counter and suddenly threw an item on the counter to the ground.,crime
+Vandalism038_x264#2,Vandalism038_x264,2,Vandalism,10.1,20.9,10.8,"The man in gray took out the spray bottle from the plastic bag, sat on his bicycle and spray painted on the wall, looking back twice during the process",crime
+Explosion015_x264#0,Explosion015_x264,0,Explosion,0.0,7.4,7.4,A white car is still driving with a fire in the back.,crime
+Explosion011_x264#2,Explosion011_x264,2,Explosion,27.6,33.8,6.2,The white thing emits a lot of white smoke after hitting the bus.,crime
+Stealing091_x264#1,Stealing091_x264,1,Stealing,2.0,11.3,9.3,A man in blue pants hooked a man in white clothes with his feet while talking on the phone. The man in red clothes held the man in white clothes beside him.,crime
+Robbery088_x264#9,Robbery088_x264,9,Robbery,95.5,107.5,12.0,The robber kept hitting the man on the head with the handle of the knife.,crime
+Robbery088_x264#8,Robbery088_x264,8,Robbery,84.2,95.5,11.3,The robber struggled with the man.,crime
+Assault035_x264#1,Assault035_x264,1,Assault,19.2,22.0,2.8,"A man broke the left front glass of the car with a stick, and then ran away",crime
+Assault035_x264#0,Assault035_x264,0,Assault,1.8,19.7,17.9,Two men walked around a gray car beating another man with a stick.,crime
+Burglary079_x264#14,Burglary079_x264,14,Burglary,256.1,350.4,94.3,A total of five people gathered around the door and cooperated to pry it open.,crime
+Abuse037_x264#0,Abuse037_x264,0,Abuse,1.2,8.2,7.0,"A white car with double flashes slowly appeared on the screen, crushing the black dog walking in the middle of the road.",crime
+Arrest051_x264#13,Arrest051_x264,13,Arrest,104.6,144.5,39.9,"The man in white stepped forward, but was stopped by a man in black police uniform, pushed to the ground and handcuffed.",crime
+Arrest051_x264#11,Arrest051_x264,11,Arrest,93.6,126.8,33.2,"A man in white police uniform grabbed the man in gray, and three men in black police uniform controlled the man in gray and handcuffed him.",crime
+Shoplifting036_x264#14,Shoplifting036_x264,14,Shoplifting,98.7,116.2,17.5,"The woman in the striped skirt pulled out another black dress. The woman in the purple skirt next to her put the pile of clothes she pulled out into her skirt, picked up the child and went out.",crime
+Arson022_x264#7,Arson022_x264,7,Arson,115.8,121.2,5.4,The man returned to the Christmas tree and continued to light the Christmas tree and successfully lit it.,crime
+Shooting046_x264#3,Shooting046_x264,3,Shooting,134.4,145.6,11.2,The man in blue plaid shirt took out a gun and pointed at the man in black clothes,crime
+Vandalism036_x264#7,Vandalism036_x264,7,Vandalism,35.7,48.0,12.3,The shirtless man continued to push the shelves and then left from the door,crime
+Explosion011_x264#1,Explosion011_x264,1,Explosion,25.5,30.2,4.7,A person on the back seat of a motorcycle threw a white object towards a bus and left.,crime
+Robbery088_x264#4,Robbery088_x264,4,Robbery,52.4,60.4,8.0,"The man with the knife walked toward the small door, and the man held the robber tightly.",crime
+Assault030_x264#1,Assault030_x264,1,Assault,20.3,40.0,19.7,"When a man was about to get out of the elevator, he was stopped by another man, who forcibly pulled his pants and then stopped.",crime
+Arson020_x264#2,Arson020_x264,2,Arson,46.6,54.0,7.4,"The two men broke the front glass of another car and threw fire into the car, which started to burn from the inside.",crime
+Shooting039_x264#3,Shooting039_x264,3,Shooting,22.6,26.1,3.5,The man in blue clothes shoots at the man in gray clothes.,crime
+Vandalism036_x264#2,Vandalism036_x264,2,Vandalism,18.2,25.2,7.0,Then the shirtless man pushed all the shelves to the ground while walking towards the store.,crime
+Vandalism038_x264#3,Vandalism038_x264,3,Vandalism,20.9,66.9,46.0,"The man in gray continued to move forward on his bicycle, spraying things on the wall.",crime
+Normal_Videos_939_x264#3,Normal_Videos_939_x264,3,Normal,22.1,25.2,3.1,The man in pink put the money in his hand and stepped back a distance,normal_video
+Normal_Videos_944_x264#6,Normal_Videos_944_x264,6,Normal,124.2,138.3,14.1,The three people sitting on the left left,normal_video
+Normal_Videos_941_x264#1,Normal_Videos_941_x264,1,Normal,8.7,14.7,6.0,There is a dog walking around on the road,normal_video
+Normal_Videos_934_x264#1,Normal_Videos_934_x264,1,Normal,42.8,52.8,10.0,The man in the blue hat came to the camera looking for something,normal_video
+Normal_Videos_932_x264#1,Normal_Videos_932_x264,1,Normal,9.8,22.5,12.7,A black car drove over to refuel.,normal_video
+Normal_Videos_926_x264#0,Normal_Videos_926_x264,0,Normal,0.0,3.3,3.3,A man came over with a box,normal_video
+Normal_Videos_933_x264#2,Normal_Videos_933_x264,2,Normal,46.3,54.3,8.0,The man in red leaves the screen,normal_video
+Normal_Videos_930_x264#3,Normal_Videos_930_x264,3,Normal,8.3,14.5,6.2,The man in white goes to the fish tank to have a look,normal_video
+Normal_Videos_939_x264#1,Normal_Videos_939_x264,1,Normal,11.0,15.6,4.6,The man in pink picked up the things on the table,normal_video
