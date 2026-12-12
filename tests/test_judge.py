@@ -148,3 +148,17 @@ def test_invalid_then_valid(tmp_path):
 def test_cost():
     r = {"input_tokens": 1_000_000, "cache_read_tokens": 1_000_000, "cache_write_tokens": 0, "output_tokens": 100_000}
     assert cost_usd(r, MODEL) == pytest.approx(1.0 + 0.1 + 0.5)
+
+
+def test_selected_judge_is_validated_and_used_by_default():
+    import pytest as _pytest
+
+    from anveshan.config import JudgeSettings, load_settings
+    from anveshan.eval.judge import make_judge
+
+    s = load_settings()
+    j = make_judge(s, client=object(), use_cache=False)  # no key: judge.selected
+    assert j.model.id == s.judge.model(s.judge.selected).id
+    bad = s.judge.model_dump() | {"selected": "no-such-judge"}
+    with _pytest.raises(ValueError):
+        JudgeSettings.model_validate(bad)

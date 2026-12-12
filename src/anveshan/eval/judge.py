@@ -335,12 +335,16 @@ def make_client(settings: Settings, provider: str):
     raise ValueError(f"unknown judge provider {provider!r}")
 
 
-def make_judge(settings: Settings, model_key: str, client=None, use_cache: bool = True) -> Judge:
-    """Judge for one entry of judge.models (by id or label). `client` is injectable for tests."""
+def make_judge(settings: Settings, model_key: str | None = None, client=None, use_cache: bool = True) -> Judge:
+    """Judge for one entry of judge.models (by id or label; default judge.selected).
+    `client` is injectable for tests."""
     cfg = settings.judge
     if cfg is None:
         raise SystemExit("no `judge:` section in the config")
-    m = cfg.model(model_key)
+    key = model_key or cfg.selected
+    if key is None:
+        raise SystemExit("no judge given and judge.selected is not set")
+    m = cfg.model(key)
     prompt = load_prompt(cfg.prompt_version)
     cache = JudgeCache(settings.paths.judge / "cache") if use_cache else None
     if m.provider == "anthropic":

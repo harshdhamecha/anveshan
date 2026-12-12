@@ -117,7 +117,8 @@ captioning:                       # stage 2: one VLM call per window -> structur
     cost_confirm_usd: 2.0         # runs estimated above this need --yes
 
 judge:                            # caption judge (anveshan.eval.judge): does a set of captions describe a UCA sentence?
-  prompt_version: 1               # docs/prompts/judge_v<N>.md; any edit means a new version file
+  prompt_version: 3               # docs/prompts/judge_v<N>.md; any edit means a new version file (v3: "captured", but the action itself must be captioned)
+  selected: claude-sonnet-5-5     # the judge caption recall uses (decision 0008); the others stay for comparisons
   max_tokens: 300                 # output cap; the JSON answer is ~60-100 tokens. Hitting it is a failure
   effort: medium                  # same for every judge (fair comparison); must be <= high while thinking is off
   concurrency: 8                  # parallel requests per judge

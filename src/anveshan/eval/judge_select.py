@@ -48,7 +48,6 @@ from anveshan.ingest.runlog import (
     new_run_dir,
     package_versions,
     perception_root,
-    start_run,
     write_json_atomic,
 )
 from anveshan.ingest.videos import load_videos
@@ -796,7 +795,9 @@ def cmd_report(s: Settings, args) -> int:
     if not res:
         return 1
     rec, flags = recommend([x[3] for x in res], js)
-    prompt = load_prompt(cfg.prompt_version)
+    # the prompt the run actually used (config may have moved on to a newer version since)
+    run_prompt = json.loads((run_dir / "run_manifest.json").read_text()).get("judge_prompt") or {}
+    prompt = load_prompt(run_prompt.get("version", cfg.prompt_version))
     # disagreements: every item where a judge (run 1) disagrees with a non-unsure human label
     dis = []
     for m, r1, _, ev in res:
@@ -816,7 +817,7 @@ def cmd_report(s: Settings, args) -> int:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
         w.writerows(dis)
-    md = render_report([x[3] for x in res], dis, rec, flags, human, js, cfg, run_dir, lv, rstats)
+    md = render_report([x[3] for x in res], dis, rec, flags, human, js, cfg, run_dir, lv, rstats, prompt.version)
     (run_dir / f"report{sfx}.md").write_text(md)
     files = [vpath(n, v, e) for n, e in (("sample", "csv"), ("items", "jsonl"), ("items_key", "csv"))] + [labels_path]
     write_json_atomic({
@@ -831,8 +832,10 @@ def cmd_report(s: Settings, args) -> int:
     return 0
 
 
-def render_report(res, dis, rec, flags, human, js, cfg, run_dir, labels_version, rstats=None) -> str:
-    L = ["# Caption judge selection", "", (f"Run: `{run_dir.name}`. Labels: `eval/judge/labels_v{labels_version}.csv`. "
+def render_report(res, dis, rec, flags, human, js, cfg, run_dir, labels_version, rstats=None,
+                  prompt_version=None) -> str:
+    L = ["# Caption judge selection", "", (f"Run: `{run_dir.name}`. Prompt: `docs/prompts/judge_v{prompt_version}.md`. "
+         f"Labels: `eval/judge/labels_v{labels_version}.csv`. "
          "Run 1 answers are scored; run 2 is used only for self-consistency."), ""]
     if rstats:
         d, c = rstats["disputed"], rstats["control"]
@@ -921,7 +924,12 @@ def main(argv=None) -> int:
         args.run_dir = args.run_dir or str(run_dir)
         _log_to(run_dir / "run.log")
         return cmd_run(s, args)
-    start_run(s.paths.runs, f"judge_select_{args.cmd}")
+    # sample/label/relabel/report write their outputs to eval/judge or an existing run folder, so they
+    # append to one shared log instead of each creating a runs/judge_select_<cmd>/<stamp>/ folder.
+    log_dir = s.paths.runs / "judge_select"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    _log_to(log_dir / "judge_select.log")
+    log.info("---- %s (git %s)", args.cmd, (git_info().get("commit") or "nogit")[:7])
     if args.cmd == "relabel":
         return cmd_relabel(s, args)
     return {"sample": cmd_sample, "label": cmd_label}.get(args.cmd, lambda s_: cmd_report(s_, args))(s)

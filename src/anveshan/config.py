@@ -267,6 +267,7 @@ class JudgeSettings(BaseModel):
     timeout_s: float = Field(60.0, gt=0)
     cost_confirm_usd: float = Field(1.0, ge=0)
     batch_discount: float = Field(0.5, gt=0, le=1)
+    selected: str | None = None  # id or label of the judge used by default (decision 0008)
     models: list[JudgeModelSettings]
 
     @model_validator(mode="after")
@@ -274,6 +275,8 @@ class JudgeSettings(BaseModel):
         ids = [m.id for m in self.models]
         if len(set(ids)) != len(ids) or len({m.label for m in self.models}) != len(ids):
             raise ValueError("judge.models: ids and labels must be unique")
+        if self.selected is not None and self.selected not in {k for m in self.models for k in (m.id, m.label)}:
+            raise ValueError(f"judge.selected {self.selected!r} names no judge in judge.models")
         return self
 
     def model(self, key: str) -> JudgeModelSettings:
