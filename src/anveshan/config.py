@@ -377,10 +377,44 @@ class JudgeSelectSettings(BaseModel):
         return self
 
 
+class CaptionMetricsSettings(BaseModel):
+    """Stage 3b: anomaly labels for dev UCA sentences (Part A) and caption-stage metrics."""
+
+    seed: int = 42
+    split: Literal["dev"] = "dev"  # test data is never read by this stage
+    grid: str = "8/6"
+    annotations: Path
+    sentence_labels: Path
+    uncertain_flags: Path
+    answers: list[Path]
+    labels_version: int = Field(1, ge=1)
+    verify_normal_sample: int = Field(30, ge=0)
+    min_overlap_s: float = Field(1.0, gt=0)
+    dryrun_videos: list[str] = Field(default_factory=list)
+    dryrun_show: int = Field(5, ge=0)
+    judge_per_call_usd: float = Field(0.006, gt=0)
+    person_min_conf: float = Field(0.4, ge=0, le=1)
+    person_words: list[str] = Field(default_factory=list)
+    spotcheck_per_model: int = Field(10, ge=0)
+    bootstrap_resamples: int = Field(2000, ge=100)
+    gemini_prices: dict[str, dict[str, float | str]]
+
+    @field_validator("annotations", "sentence_labels", "uncertain_flags")
+    @classmethod
+    def _absolute(cls, v: Path) -> Path:
+        return v if v.is_absolute() else ROOT / v
+
+    @field_validator("answers")
+    @classmethod
+    def _absolute_list(cls, v: list[Path]) -> list[Path]:
+        return [p if p.is_absolute() else ROOT / p for p in v]
+
+
 class EvalSettings(BaseModel):
     # Only the keys used by typed code are modelled; eval.selection etc. are read by scripts.
     gate_eval: GateEvalSettings | None = None
     judge_select: JudgeSelectSettings | None = None
+    caption_metrics: CaptionMetricsSettings | None = None
 
 
 # ---------------------------------------------------------------- root

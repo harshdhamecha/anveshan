@@ -202,3 +202,31 @@ eval:
     consistency_floor: 0.95       # flag a judge less self-consistent than this
     bias_ratio: 2.0               # flag a judge whose errors favour one captioning model by more than this
     tie_items: 2                  # within this many items of agreement -> prefer the cheaper judge
+  caption_metrics:                # stage 3b: anveshan.eval.anomaly_labels (Part A) + anveshan.eval.caption_metrics
+    seed: 42
+    split: dev                    # never test
+    grid: "8/6"
+    annotations: data/annotations/uca/dev_v1.json
+    sentence_labels: eval/judge/sentence_labels_v1.csv   # 3a crime/other labels (crime = anomaly, other = normal)
+    uncertain_flags: eval/anomaly/uncertain_v1.csv       # Claude's in-session `uncertain` flags over the 3a labels
+    answers:                      # user's exports from the Part A pages, applied in order (a later file wins)
+      - eval/anomaly/answers_v1.json   # blind verification of 88 items
+      - eval/anomaly/answers_v2.json   # re-answer of the 20 items changed in v1, under the act-only rule
+      - eval/anomaly/answers_v3.json   # user's decision after v2 (2026-12-14): Arson022 #9 "kept burning" -> normal (aftermath)
+    labels_version: 3             # writes/reads eval/uca_dev_anomaly_labels_v<N>.json (v1 mixed definitions; v2 had Arson022 #9 as anomaly)
+    verify_normal_sample: 30      # seeded random `normal` labels from anomaly videos shown for verification
+    min_overlap_s: 1.0            # a window is shown to the judge if it overlaps the event by >= min(this, event duration)
+    dryrun_videos: [Shooting039_x264, Normal_Videos_944_x264]   # Part B dry run (one anomaly, one normal video)
+    dryrun_show: 5                # judge inputs/outputs printed by the dry run
+    judge_per_call_usd: 0.00574   # cost estimate per billed judge call (measured in the Part B dry run, 2026-12-14)
+    person_min_conf: 0.4          # Part C quiet window: no `person` detection at or above this in any sampled frame
+    person_words: [person, persons, people, man, men, woman, women, boy, boys, girl, girls, child, children, kid,
+                   kids, baby, customer, customers, shopkeeper, clerk, cashier, pedestrian, pedestrians, someone,
+                   somebody, individual, individuals, worker, workers, guard, officer, officers, police, policeman,
+                   driver, rider, cyclist, motorcyclist, passenger, passengers, crowd, staff, employee, attendant,
+                   robber, thief, suspect, victim, figure, figures, adult, adults, teenager, student]
+    spotcheck_per_model: 10       # Part C: seeded flagged windows per model on the spot-check page
+    bootstrap_resamples: 2000     # Part F: paired bootstrap over videos
+    gemini_prices:                # USD per 1M tokens; thinking tokens are billed as output (Stage 2 checks: recorded separately)
+      steady: {input: 1.50, output: 7.50}                        # headline
+      intro: {input: 0.75, output: 3.75, until: "2026-12-31"}    # footnote (what Stage 2's run was billed at)
