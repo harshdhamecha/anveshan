@@ -1,0 +1,9 @@
+# Follow-up check (asked 2026-12-15): 2x upscale + prompt v2 on the 20 check videos, vs Stage 2's v1 captions.
+name: check_2x-v2
+round: check
+model: qwen
+videos: check
+source: caption
+base: r5_res-2x-prompt-v2
+change: null
+compare_to: check_v1

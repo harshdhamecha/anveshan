@@ -1,0 +1,9 @@
+# Round 1: caption prompt v4 (docs/prompts/caption_v4.md) vs v1.
+name: r1_prompt-v4
+round: r1
+model: qwen
+videos: tuning
+source: caption
+base: r0_v1-baseline
+change: {prompt_version: 4}
+compare_to: r0_v1-baseline

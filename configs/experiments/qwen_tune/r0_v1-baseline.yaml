@@ -1,0 +1,9 @@
+# Round 0: Stage 2's v1 Qwen captions on the tuning videos, scored as they are (no re-captioning).
+name: r0_v1-baseline
+round: r0
+model: qwen
+videos: tuning
+source: stage2
+base: null
+change: null
+compare_to: null

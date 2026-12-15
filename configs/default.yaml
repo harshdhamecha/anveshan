@@ -301,3 +301,21 @@ eval:
       - {id: trk_t1_s0.5_eoff_o10_c0.3_pva_hb1, mode: track, heartbeat: true, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 1.0, shape_min: 0.5, shape_min_size_px: 0.0}
       - {id: trk_t0.25_s0.5_eoff_o10_c0.3_pva_hb0, mode: track, heartbeat: false, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 0.25, shape_min: 0.5, shape_min_size_px: 0.0}
       - {id: trk_t1_s0.5_eoff_o10_c0.3_pva_hb0, mode: track, heartbeat: false, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 1.0, shape_min: 0.5, shape_min_size_px: 0.0}
+  qwen_tuning:                    # stage 3c: anveshan.eval.qwen_tuning (Qwen3-VL-8B caption tuning, one factor at a time)
+    split_version: 1              # eval/dev_tuning_split_v<N>.json (immutable once written)
+    seed: 42                      # split draw
+    n_tuning: 12                  # tuning videos; the other dev videos are the check set
+    min_normal_tuning: 3          # normal videos in the tuning set
+    experiments_dir: configs/experiments/qwen_tune   # one <experiment>.yaml per run
+    keep_rule:                    # a change replaces the incumbent only if both hold (vs the incumbent, tuning videos)
+      min_recall_gain: 0.03       # caption recall must rise by >= max(this, noise_multiplier x Round 0 recall noise)
+      noise_multiplier: 2.0
+      max_events_per_window_rise: 0.5
+    upscale_interpolation: cubic  # cv2 interpolation for the resolution experiment (cubic | linear | nearest)
+    qwen_video_tokens:            # Qwen3-VL-8B video token geometry (preprocessor_config.json: patch 16 x merge 2,
+      patch_px: 32                # temporal_patch_size 2); overheads fitted on the 2026-12-15 probe with a 1-token
+      temporal_patch: 2           # text (8/16/32 frames 320x240 -> 363/715/1425 tokens; 16 frames 640x480 -> 2475)
+      overhead_per_pair: 8        # timestamp tokens per frame pair
+      overhead_fixed: 11          # vision start/end + chat template
+    gemini_cost_stop_factor: 1.25 # stop before the Gemini check run if its estimate exceeds Stage 2's Gemini cost
+                                  # for the same videos by more than this factor

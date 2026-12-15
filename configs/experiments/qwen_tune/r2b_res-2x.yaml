@@ -1,0 +1,9 @@
+# Round 2b: frames upscaled 2x (640x480, cubic) before encoding, at Round 2a's winning fps (2), vs native 320x240.
+name: r2b_res-2x
+round: r2b
+model: qwen
+videos: tuning
+source: caption
+base: r0_v1-baseline
+change: {scale: 2}
+compare_to: r0_v1-baseline

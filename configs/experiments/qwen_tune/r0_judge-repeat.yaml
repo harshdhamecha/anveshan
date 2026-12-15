@@ -1,0 +1,10 @@
+# Round 0: Stage 2's v1 captions re-judged once with the judge cache bypassed (run tag).
+name: r0_judge-repeat
+round: r0
+model: qwen
+videos: tuning
+source: stage2
+base: null
+change: null
+judge_run_tag: repeat1
+compare_to: r0_v1-baseline

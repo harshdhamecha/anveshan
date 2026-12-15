@@ -1,0 +1,10 @@
+# Round 2a: 4 frames per second (32 frames per window). vLLM samples clips at 2 fps of playback and rejects
+# per-request overrides, so the clip plays at 2 fps: every frame reaches the model, on a timeline stretched 2x.
+name: r2a_fps-4
+round: r2a
+model: qwen
+videos: tuning
+source: caption
+base: r0_v1-baseline
+change: {sample_fps: 4}
+compare_to: r0_v1-baseline

@@ -1,0 +1,12 @@
+# Final confirmation: Stage 2's Gemini 3.8 Flash v1 captions on the 20 check videos (read in place, not copied).
+# The fairness run (Gemini with the final Qwen prompt and input) is not run: the final Qwen setup is v1's, which is
+# exactly what Gemini ran in Stage 2.
+name: check_gemini-v1
+round: check
+model: gemini
+videos: check
+source: stage2
+base: null
+change: null
+folder_name: stage2_v1
+compare_to: null

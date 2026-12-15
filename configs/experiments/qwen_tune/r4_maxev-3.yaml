@@ -1,0 +1,9 @@
+# Round 4: at most 3 events per window (prompt text and JSON schema maxItems) vs v1's 5 (Stage 2 manifest).
+name: r4_maxev-3
+round: r4
+model: qwen
+videos: tuning
+source: caption
+base: r0_v1-baseline
+change: {max_events: 3}
+compare_to: r0_v1-baseline

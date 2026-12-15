@@ -1,0 +1,9 @@
+# Follow-up (asked 2026-12-15): r2b_res-2x again with a new run seed, to average out run-to-run noise.
+name: r5_res-2x-rerun
+round: r5
+model: qwen
+videos: tuning
+source: caption
+base: r2b_res-2x
+change: {run_seed: 1}
+compare_to: r0_v1-baseline

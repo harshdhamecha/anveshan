@@ -1,0 +1,203 @@
+{
+ "version": 1,
+ "created": "2026-12-15",
+ "seed": 42,
+ "rule": "3 normal videos + one video from each of 9 randomly drawn anomaly categories (seeded); the rest of dev is the check set",
+ "script": "anveshan.eval.qwen_tuning split",
+ "tuning": [
+  {
+   "video_id": "Abuse037_x264",
+   "category": "Abuse",
+   "events": 5,
+   "anomaly_events": 1
+  },
+  {
+   "video_id": "Arrest044_x264",
+   "category": "Arrest",
+   "events": 7,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "Arson020_x264",
+   "category": "Arson",
+   "events": 4,
+   "anomaly_events": 1
+  },
+  {
+   "video_id": "Assault030_x264",
+   "category": "Assault",
+   "events": 3,
+   "anomaly_events": 1
+  },
+  {
+   "video_id": "Burglary079_x264",
+   "category": "Burglary",
+   "events": 17,
+   "anomaly_events": 1
+  },
+  {
+   "video_id": "Normal_Videos_926_x264",
+   "category": "Normal",
+   "events": 1,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "Normal_Videos_930_x264",
+   "category": "Normal",
+   "events": 5,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "Normal_Videos_939_x264",
+   "category": "Normal",
+   "events": 4,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "Robbery088_x264",
+   "category": "Robbery",
+   "events": 17,
+   "anomaly_events": 9
+  },
+  {
+   "video_id": "Shoplifting036_x264",
+   "category": "Shoplifting",
+   "events": 16,
+   "anomaly_events": 1
+  },
+  {
+   "video_id": "Stealing088_x264",
+   "category": "Stealing",
+   "events": 13,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "Vandalism038_x264",
+   "category": "Vandalism",
+   "events": 7,
+   "anomaly_events": 2
+  }
+ ],
+ "check": [
+  {
+   "video_id": "Arrest051_x264",
+   "category": "Arrest",
+   "events": 21,
+   "anomaly_events": 4
+  },
+  {
+   "video_id": "Arson022_x264",
+   "category": "Arson",
+   "events": 12,
+   "anomaly_events": 3
+  },
+  {
+   "video_id": "Assault035_x264",
+   "category": "Assault",
+   "events": 3,
+   "anomaly_events": 2
+  },
+  {
+   "video_id": "Burglary083_x264",
+   "category": "Burglary",
+   "events": 10,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "Explosion011_x264",
+   "category": "Explosion",
+   "events": 3,
+   "anomaly_events": 2
+  },
+  {
+   "video_id": "Explosion015_x264",
+   "category": "Explosion",
+   "events": 3,
+   "anomaly_events": 1
+  },
+  {
+   "video_id": "Fighting039_x264",
+   "category": "Fighting",
+   "events": 18,
+   "anomaly_events": 3
+  },
+  {
+   "video_id": "Normal_Videos_932_x264",
+   "category": "Normal",
+   "events": 4,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "Normal_Videos_933_x264",
+   "category": "Normal",
+   "events": 3,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "Normal_Videos_934_x264",
+   "category": "Normal",
+   "events": 2,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "Normal_Videos_941_x264",
+   "category": "Normal",
+   "events": 5,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "Normal_Videos_944_x264",
+   "category": "Normal",
+   "events": 7,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "RoadAccidents111_x264",
+   "category": "RoadAccidents",
+   "events": 7,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "RoadAccidents123_x264",
+   "category": "RoadAccidents",
+   "events": 4,
+   "anomaly_events": 1
+  },
+  {
+   "video_id": "Robbery097_x264",
+   "category": "Robbery",
+   "events": 8,
+   "anomaly_events": 1
+  },
+  {
+   "video_id": "Shooting039_x264",
+   "category": "Shooting",
+   "events": 4,
+   "anomaly_events": 2
+  },
+  {
+   "video_id": "Shooting046_x264",
+   "category": "Shooting",
+   "events": 7,
+   "anomaly_events": 2
+  },
+  {
+   "video_id": "Shoplifting039_x264",
+   "category": "Shoplifting",
+   "events": 7,
+   "anomaly_events": 0
+  },
+  {
+   "video_id": "Stealing091_x264",
+   "category": "Stealing",
+   "events": 4,
+   "anomaly_events": 1
+  },
+  {
+   "video_id": "Vandalism036_x264",
+   "category": "Vandalism",
+   "events": 8,
+   "anomaly_events": 3
+  }
+ ]
+}

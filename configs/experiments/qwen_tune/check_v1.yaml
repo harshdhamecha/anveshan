@@ -1,0 +1,9 @@
+# Final confirmation: Stage 2's v1 Qwen captions on the 20 check videos (read in place).
+name: check_v1
+round: check
+model: qwen
+videos: check
+source: stage2
+base: null
+change: null
+compare_to: null

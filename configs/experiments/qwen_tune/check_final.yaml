@@ -1,0 +1,10 @@
+# Final confirmation: the final Qwen setup on the 20 check videos. No tuning round kept a change, so the final
+# setup is v1's (r0_v1-baseline): these are fresh captions with Stage 2's settings.
+name: check_final
+round: check
+model: qwen
+videos: check
+source: caption
+base: r0_v1-baseline
+change: null
+compare_to: check_v1
