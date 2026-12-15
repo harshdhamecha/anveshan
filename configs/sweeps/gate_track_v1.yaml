@@ -1,0 +1,42 @@
+# Stage 1c sweep for anveshan.eval.gate_eval: the track-activity gate (mode `track`), approved 2026-12-15.
+# Every threshold is object-relative (body sizes, see anveshan.ingest.track_activity) or in seconds; none is
+# a dataset quantile. Run on 8/6 + yolo11m only:
+#   uv run python -m anveshan.eval.gate_eval --sweep configs/sweeps/gate_track_v1.yaml --grids 8/6 --detectors yolo11m
+# Keys of a track block: classes (class set), min_conf, min_obs, travel_min, shape_min (null = off),
+# shape_min_size_px, entry_min_track_s (null = entry/exit off), heartbeat.
+version: 1
+
+class_sets:
+  pv: [person, bicycle, car, motorcycle, bus, truck]                    # people and vehicles
+  pva: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse]  # + common animals
+
+blocks:
+  - mode: none                                                           # 1 (dense reference)
+
+  - mode: detector                                                       # 2 (presence references from Stage 1b/3c)
+    min_conf: [0.3]
+    min_frames: [2]
+    classes: [pva]
+    heartbeat: [true, false]
+
+  - mode: track                                                          # 54 (main block)
+    classes: [pva]
+    min_conf: [0.3]
+    min_obs: [10]
+    travel_min: [0.25, 0.5, 1.0]
+    shape_min: [null, 0.3, 0.5]
+    shape_min_size_px: [0]
+    entry_min_track_s: [null, 1.0, 3.0]
+    heartbeat: [true, false]
+
+  - mode: track                                                          # 4 (does min_conf / class set matter?)
+    classes: [pv, pva]
+    min_conf: [0.4]
+    min_obs: [10]
+    travel_min: [0.5]
+    shape_min: [0.5]
+    shape_min_size_px: [0]
+    entry_min_track_s: [3.0]
+    heartbeat: [true, false]
+
+include_default: true                                                    # 1 -> 62 total

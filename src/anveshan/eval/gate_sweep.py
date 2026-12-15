@@ -19,9 +19,11 @@ import yaml
 
 from anveshan.config import GateSettings
 
-BLOCK_KEYS = {"mode", "signal", "quantile", "min_conf", "min_frames", "classes", "heartbeat", "detector"}
+BLOCK_KEYS = {"mode", "signal", "quantile", "min_conf", "min_frames", "classes", "heartbeat", "detector",
+              "min_obs", "travel_min", "shape_min", "shape_min_size_px", "entry_min_track_s"}  # last 5: mode track
 USES_MOTION = {"motion", "motion_and_detector"}
 USES_DETECTOR = {"detector", "motion_and_detector"}
+USES_TRACK = {"track"}
 _SIG_ABBR = {"diff_frac": "df", "diff_mean": "dm", "mog2_frac": "m2"}
 
 
@@ -39,6 +41,12 @@ class SettingSpec:
     min_frames: int | None = None
     class_set: str | None = None
     classes: tuple[str, ...] | None = None
+    # mode track only (Stage 1c): object-relative thresholds, never quantiles
+    min_obs: int | None = None
+    travel_min: float | None = None
+    shape_min: float | None = None
+    shape_min_size_px: float | None = None
+    entry_min_track_s: float | None = None
 
 
 def load_sweep(path: Path) -> tuple[dict, str]:
@@ -53,6 +61,11 @@ def _abbr(signal: str) -> str:
 
 
 def _make_id(s: SettingSpec) -> str:
+    if s.mode == "track":
+        g = lambda p, v: f"{p}off" if v is None else f"{p}{v:g}"
+        parts = ["trk", g("t", s.travel_min), g("s", s.shape_min), g("e", s.entry_min_track_s), f"o{s.min_obs}",
+                 f"c{s.min_conf:g}", s.class_set] + ([f"z{s.shape_min_size_px:g}"] if s.shape_min_size_px else [])
+        return "_".join(parts + [f"hb{int(s.heartbeat)}"])
     parts = {"none": ["none"], "motion": ["mot"], "detector": ["det"], "motion_and_detector": ["md"]}[s.mode]
     if s.mode == "none":
         return "none"
@@ -81,6 +94,20 @@ def expand_sweep(sweep: dict, default_gate: GateSettings) -> list[SettingSpec]:
             specs.append(SettingSpec("none", "none"))  # select_windows ignores heartbeat here
             continue
         hb = _as_list(block.get("heartbeat", [False]))
+        if mode == "track":
+            keys = ("classes", "min_conf", "min_obs", "travel_min", "shape_min", "shape_min_size_px", "entry_min_track_s")
+            missing = [k for k in keys if k not in block]
+            if missing:
+                raise ValueError(f"sweep block {bi}: mode track needs {missing}")
+            for cset, conf, obs, tv, sh, sz, ent, h in itertools.product(*(_as_list(block[k]) for k in keys), hb):
+                if cset not in class_sets:
+                    raise ValueError(f"sweep block {bi}: unknown class set {cset!r}")
+                s = SettingSpec("", "track", bool(h), min_conf=float(conf), class_set=cset, classes=class_sets[cset],
+                                min_obs=int(obs), travel_min=None if tv is None else float(tv),
+                                shape_min=None if sh is None else float(sh), shape_min_size_px=float(sz),
+                                entry_min_track_s=None if ent is None else float(ent))
+                specs.append(replace(s, setting_id=_make_id(s)))
+            continue
         motion = ([(sig, q) for sig in _as_list(block["signal"]) for q in _as_list(block["quantile"])]
                   if mode in USES_MOTION else [(None, None)])
         if mode in USES_DETECTOR:
@@ -159,6 +186,10 @@ def resolve(spec: SettingSpec, thresholds: dict, default_gate: GateSettings) -> 
                                     else thresholds[(spec.signal, spec.quantile)])
     if spec.mode in USES_DETECTOR:
         g["detector"].update(classes=list(spec.classes), min_frames=spec.min_frames)
+    if spec.mode in USES_TRACK:
+        g["track"] = {"classes": list(spec.classes), "min_conf": spec.min_conf, "min_obs": spec.min_obs,
+                      "travel_min": spec.travel_min, "shape_min": spec.shape_min,
+                      "shape_min_size_px": spec.shape_min_size_px, "entry_min_track_s": spec.entry_min_track_s}
     g["detector"]["min_conf"] = table_min_conf(spec, default_gate)
     return GateSettings.model_validate(g)
 
@@ -178,6 +209,10 @@ def effective_params(gate: GateSettings) -> dict:
         p["classes"] = sorted(gate.detector.classes)
         p["min_frames"] = gate.detector.min_frames
         p["min_conf"] = gate.detector.min_conf
+    if gate.mode in USES_TRACK:
+        t = gate.track
+        p.update(classes=sorted(t.classes), min_conf=t.min_conf, min_obs=t.min_obs, travel_min=t.travel_min,
+                 shape_min=t.shape_min, shape_min_size_px=t.shape_min_size_px, entry_min_track_s=t.entry_min_track_s)
     return p
 
 

@@ -42,6 +42,25 @@ def detector_pass(gate: GateSettings) -> pl.Expr:
     )
 
 
+def track_pass(gate: GateSettings) -> pl.Expr:
+    """Stage 1c: some track of the gate's classes is active in the window (anveshan.ingest.track_activity):
+    travel >= travel_min or shape >= shape_min (with >= min_obs strong boxes), or an entry/exit of a track
+    lasting >= entry_min_track_s. Thresholds are object-relative (body sizes) or seconds."""
+    t = gate.track
+    f = pl.element().struct.field
+    cls = f("class_name").is_in(t.classes)
+    act = pl.lit(False)
+    if t.travel_min is not None:
+        act = act | (f("travel") >= t.travel_min).fill_null(False)
+    if t.shape_min is not None:
+        act = act | ((f("shape") >= t.shape_min) & (f("size") >= t.shape_min_size_px)).fill_null(False)
+    cond = cls & (f("n_obs") >= t.min_obs) & act
+    if t.entry_min_track_s is not None:
+        cond = cond | (cls & (f("entry") | f("exit")) & (f("track_s") >= t.entry_min_track_s)
+                       & (f("track_mean_conf") >= t.min_conf))
+    return pl.col("track_activity").list.eval(cond).list.any().fill_null(False)
+
+
 def select_windows(windows: pl.DataFrame, gate: GateSettings) -> pl.DataFrame:
     """Return a copy of `windows` with `keep` (bool) and `keep_reason` (str or null) added.
 
@@ -58,11 +77,20 @@ def select_windows(windows: pl.DataFrame, gate: GateSettings) -> pl.DataFrame:
             )
     if gate.mode == "none":
         return windows.with_columns(pl.lit(True).alias("keep"), pl.lit("all").alias("keep_reason"))
+    if gate.mode == "track":
+        if "track_activity" not in windows.columns:
+            raise ValueError("mode `track` needs a windows table with track_activity "
+                             "(anveshan.ingest.track_activity.with_track_activity)")
+        built = windows["trk_min_conf"].unique().to_list() if windows.height else [gate.track.min_conf]
+        if built != [gate.track.min_conf]:
+            raise ValueError(f"track activity was built with min_conf {built}, gate wants {gate.track.min_conf}")
 
     if gate.mode == "motion":
         primary, reason = motion_pass(gate), "motion"
     elif gate.mode == "detector":
         primary, reason = detector_pass(gate), "detector"
+    elif gate.mode == "track":
+        primary, reason = track_pass(gate), "track"
     else:
         primary, reason = motion_pass(gate) & detector_pass(gate), "motion+detector"
 

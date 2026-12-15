@@ -40,6 +40,7 @@ from anveshan.eval import gate_metrics as gm
 from anveshan.eval.gate_sweep import (
     USES_DETECTOR,
     USES_MOTION,
+    USES_TRACK,
     effective_params,
     expand_sweep,
     load_sweep,
@@ -146,7 +147,7 @@ def check_stage1(settings: Settings, models: list[str], video_ids: list[str]) ->
 
 
 def load_tables(settings: Settings, model: str, grid: tuple[float, float], video_ids: list[str],
-                confs: set[float]) -> dict[float, pl.DataFrame]:
+                confs: set[float], with_tracks: bool = False) -> dict[float, pl.DataFrame]:
     """Window tables for one variant, one per detector min_conf.
 
     Object counts are baked into a windows table at its build min_conf, and select_windows refuses
@@ -187,7 +188,12 @@ def load_tables(settings: Settings, model: str, grid: tuple[float, float], video
         log.warning("%s %s: on-disk %s differs from a rebuild with the current config for %s "
                     "(stale? rerun anveshan.ingest.windows). Using the rebuilt tables.",
                     Path(model).stem, grid_label(w, s), name, stale)
-    return {c: pl.concat(ts) for c, ts in per_conf.items()}
+    out = {c: pl.concat(ts) for c, ts in per_conf.items()}
+    if with_tracks:  # Stage 1c mode `track`: per-track activity, computed in memory at the same min_conf
+        from anveshan.ingest.track_activity import with_track_activity
+
+        out = {c: with_track_activity(lambda v: base / v, df, c) for c, df in out.items()}
+    return out
 
 
 # ---------------------------------------------------------------- scoring one setting
@@ -380,7 +386,8 @@ def main(argv=None) -> int:
         cat_df = pl.DataFrame({"video_id": list(category), "category": list(category.values())})
         for g, wg in grids.items():
             for m in models:
-                t = load_tables(settings, m, wg, video_ids, confs)
+                t = load_tables(settings, m, wg, video_ids, confs,
+                                with_tracks=any(s.mode in USES_TRACK for s in specs))
                 tables[(g, Path(m).stem)] = {c: df.join(cat_df, on="video_id", how="left")
                                              for c, df in t.items()}
         # Percentile thresholds per grid from all dev windows (motion is detector-independent).
@@ -419,7 +426,11 @@ def main(argv=None) -> int:
                     "min_conf": gate.detector.min_conf if spec.mode in USES_DETECTOR else None,
                     "min_frames": gate.detector.min_frames if spec.mode in USES_DETECTOR else None,
                     "class_set": spec.class_set,
-                    "classes": ",".join(gate.detector.classes) if spec.mode in USES_DETECTOR else None,
+                    "classes": ",".join(gate.detector.classes) if spec.mode in USES_DETECTOR
+                    else (",".join(gate.track.classes) if spec.mode in USES_TRACK else None),
+                    **({"min_conf": gate.track.min_conf, "min_obs": spec.min_obs, "travel_min": spec.travel_min,
+                        "shape_min": spec.shape_min, "shape_min_size_px": spec.shape_min_size_px,
+                        "entry_min_track_s": spec.entry_min_track_s} if spec.mode in USES_TRACK else {}),
                     **stats,
                     "is_default": spec.setting_id == "default" or effective_params(gate) == default_params,
                 })

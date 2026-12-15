@@ -236,6 +236,7 @@ eval:
     caption_metrics_run: runs/caption_metrics/20261214-161859_93b87a1_metrics  # Stage 3b: dense reference numbers
     skip_targets: [0.10, 0.20, 0.30, 0.40, 0.50, 0.60]   # Part A: one coverage-Pareto setting nearest each skip rate
     dryrun_examples: 3            # Part B dry run: partly-gated events judged and shown (dense vs gated input)
+    activity_shares: [0.05, 0.10, 0.25, 0.50]   # Part D sensitivity: share of a camera's windows with activity
     shortlist:                    # Part A, approved 2026-12-14: Stage 1b ids + exact resolved parameters (checked
                                   # against Stage 1b settings.csv on every run; thresholds are full precision)
       - {id: none, mode: none, heartbeat: false}
@@ -248,3 +249,55 @@ eval:
       - {id: mot_dfp90_q50_hb1, mode: motion, heartbeat: true, signal: diff_frac_p90, threshold: 0.010983792971819641}
       - {id: mot_dfp90_q50_hb0, mode: motion, heartbeat: false, signal: diff_frac_p90, threshold: 0.010983792971819641}
       - {id: mot_dfp90_q75_hb1, mode: motion, heartbeat: true, signal: diff_frac_p90, threshold: 0.04587422721087933}
+  track_gate:                     # stage 1c: anveshan.eval.track_gate. No dataset-quantile thresholds anywhere
+    split: dev
+    grid: "8/6"
+    detector: yolo11m.pt
+    class_groups:
+      person: [person]
+      vehicle: [bicycle, car, motorcycle, bus, truck]
+    min_conf: 0.3                 # boxes used for geometry (the lowest detector min_conf Stage 1b swept)
+    min_obs: 10                   # strong boxes a track needs in a window for travel/shape (2 s at 5 fps); fewer -> p90 ~ max
+    min_track_s: 1.0              # shorter tracks (flicker, ID switches) never count as an entry/exit
+    min_shape_size_px: 0          # no size floor: Part A showed small boxes jitter no more than large ones (p90 shape 0.15-0.21)
+    preview_travel: [0.25, 0.5, 1.0]   # Part A keep-rate preview only (body sizes)
+    preview_shape: [0.25, 0.5]
+    sweep: configs/sweeps/gate_track_v1.yaml          # Part B sweep (run with gate_eval; `compare` reads its latest run)
+    reference_run: runs/gate_eval/20261210-185326_00491d5   # Stage 1b: motion front for plots + reproduction check
+    shortlist_skip_targets: [0.25, 0.30, 0.35, 0.40, 0.50, 0.60]   # Part C: one track-Pareto setting nearest each
+    sanity_cases:                 # prompt section 2: measured by hand on 2026-12-15 (max displacement from first box / width)
+      - {label: "parked car", video_id: Burglary079_x264, track_id: 1, start: 0.0, end: 8.0}
+      - {label: "parked car", video_id: Burglary079_x264, track_id: 1, start: 6.0, end: 14.0}
+      - {label: "car driving", video_id: Burglary079_x264, track_id: 21, start: 18.0, end: 26.0}
+      - {label: "standing person", video_id: Burglary079_x264, track_id: 63, start: 132.0, end: 140.0}
+      - {label: "walking person", video_id: Burglary079_x264, track_id: 102, start: 252.0, end: 260.0}
+      - {label: "fight: bystander", video_id: Fighting039_x264, track_id: 478, start: 130.0, end: 138.0}
+      - {label: "fight: falling", video_id: Fighting039_x264, track_id: 415, start: 130.0, end: 138.0}
+      - {label: "fight", video_id: Fighting039_x264, track_id: 488, start: 130.0, end: 138.0}
+      - {label: "shoplifting", video_id: Shoplifting036_x264, track_id: 300, start: 98.7, end: 106.7}
+      - {label: "shoplifting", video_id: Shoplifting036_x264, track_id: 245, start: 98.7, end: 106.7}
+      - {label: "shoplifting", video_id: Shoplifting036_x264, track_id: 345, start: 98.7, end: 106.7}
+      - {label: "shoplifting", video_id: Shoplifting036_x264, track_id: 251, start: 98.7, end: 106.7}
+  gate_impact_track:              # stage 1c Part D: anveshan.eval.gate_impact --section gate_impact_track (same schema as gate_impact)
+    gate_eval_run: runs/gate_eval/20261215-124029_55d751a                    # Stage 1c Part B sweep (gate_track_v1.yaml)
+    caption_judge_run: runs/caption_metrics/20261214-161448_93b87a1_judge    # Stage 3b: dense judge results
+    caption_metrics_run: runs/caption_metrics/20261214-161859_93b87a1_metrics  # Stage 3b: dense reference numbers
+    skip_targets: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]             # unused here (the shortlist came from track_gate compare)
+    dryrun_examples: 3
+    activity_shares: [0.05, 0.1, 0.25, 0.5]
+    shortlist:                    # approved 2026-12-15 (Stage 1c Part C): 6 track heartbeat pairs + 3 references
+      - {id: none, mode: none, heartbeat: false}
+      - {id: det_c0.3_f2_pva_hb1, mode: detector, heartbeat: true, min_conf: 0.3, min_frames: 2, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse]}
+      - {id: trk_t0.25_s0.3_e1_o10_c0.3_pva_hb1, mode: track, heartbeat: true, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 0.25, shape_min: 0.3, shape_min_size_px: 0.0, entry_min_track_s: 1.0}
+      - {id: trk_t0.25_s0.3_e3_o10_c0.3_pva_hb1, mode: track, heartbeat: true, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 0.25, shape_min: 0.3, shape_min_size_px: 0.0, entry_min_track_s: 3.0}
+      - {id: trk_t0.25_soff_e3_o10_c0.3_pva_hb1, mode: track, heartbeat: true, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 0.25, shape_min_size_px: 0.0, entry_min_track_s: 3.0}
+      - {id: trk_t0.25_s0.3_e1_o10_c0.3_pva_hb0, mode: track, heartbeat: false, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 0.25, shape_min: 0.3, shape_min_size_px: 0.0, entry_min_track_s: 1.0}
+      - {id: default, mode: motion_and_detector, heartbeat: true, signal: diff_frac_p90, threshold: 0.005, min_conf: 0.4, min_frames: 2, classes: [person, bicycle, car, motorcycle, bus, truck]}
+      - {id: trk_t1_soff_e1_o10_c0.3_pva_hb1, mode: track, heartbeat: true, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 1.0, shape_min_size_px: 0.0, entry_min_track_s: 1.0}
+      - {id: trk_t0.25_s0.3_e3_o10_c0.3_pva_hb0, mode: track, heartbeat: false, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 0.25, shape_min: 0.3, shape_min_size_px: 0.0, entry_min_track_s: 3.0}
+      - {id: trk_t0.25_s0.5_eoff_o10_c0.3_pva_hb1, mode: track, heartbeat: true, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 0.25, shape_min: 0.5, shape_min_size_px: 0.0}
+      - {id: trk_t0.25_soff_e3_o10_c0.3_pva_hb0, mode: track, heartbeat: false, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 0.25, shape_min_size_px: 0.0, entry_min_track_s: 3.0}
+      - {id: trk_t1_soff_e1_o10_c0.3_pva_hb0, mode: track, heartbeat: false, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 1.0, shape_min_size_px: 0.0, entry_min_track_s: 1.0}
+      - {id: trk_t1_s0.5_eoff_o10_c0.3_pva_hb1, mode: track, heartbeat: true, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 1.0, shape_min: 0.5, shape_min_size_px: 0.0}
+      - {id: trk_t0.25_s0.5_eoff_o10_c0.3_pva_hb0, mode: track, heartbeat: false, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 0.25, shape_min: 0.5, shape_min_size_px: 0.0}
+      - {id: trk_t1_s0.5_eoff_o10_c0.3_pva_hb0, mode: track, heartbeat: false, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 1.0, shape_min: 0.5, shape_min_size_px: 0.0}

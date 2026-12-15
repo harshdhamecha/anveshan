@@ -47,6 +47,7 @@ from anveshan.eval.gate_eval import load_tables
 from anveshan.eval.gate_sweep import (
     USES_DETECTOR,
     USES_MOTION,
+    USES_TRACK,
     expand_sweep,
     load_sweep,
     param_hash,
@@ -68,6 +69,7 @@ from anveshan.ingest.videos import load_videos
 
 log = logging.getLogger("anveshan.gate_impact")
 
+RUNS = "gate_impact"  # run folder under paths.runs; main() sets it to the config section (gate_impact_track)
 COVERAGE = "recall@0.5"  # Stage 1b's main coverage metric (eval.gate_eval.recall_tau = 0.5)
 MODE_ORDER = ["motion", "detector", "motion_and_detector"]
 
@@ -151,6 +153,10 @@ def gate_entry(sid: str, g: GateSettings) -> GateImpactGate:
         d.update(signal=g.motion.signal, threshold=g.motion.threshold)
     if g.mode in USES_DETECTOR:
         d.update(min_conf=g.detector.min_conf, min_frames=g.detector.min_frames, classes=list(g.detector.classes))
+    if g.mode in USES_TRACK:
+        tr = g.track
+        d.update(classes=list(tr.classes), min_conf=tr.min_conf, min_obs=tr.min_obs, travel_min=tr.travel_min,
+                 shape_min=tr.shape_min, shape_min_size_px=tr.shape_min_size_px, entry_min_track_s=tr.entry_min_track_s)
     return GateImpactGate.model_validate(d)
 
 
@@ -163,6 +169,11 @@ def to_gate(e: GateImpactGate, default_gate: GateSettings) -> GateSettings:
         g["motion"].update(signal=e.signal, threshold=e.threshold)
     if e.mode in USES_DETECTOR:
         g["detector"].update(classes=list(e.classes), min_frames=e.min_frames, min_conf=e.min_conf)
+    elif e.mode in USES_TRACK:  # the windows table is built at the track's min_conf (= gate_sweep.table_min_conf)
+        g["track"] = {"classes": list(e.classes), "min_conf": e.min_conf, "min_obs": e.min_obs,
+                      "travel_min": e.travel_min, "shape_min": e.shape_min,
+                      "shape_min_size_px": e.shape_min_size_px, "entry_min_track_s": e.entry_min_track_s}
+        g["detector"]["min_conf"] = e.min_conf
     else:
         g["detector"]["min_conf"] = default_gate.detector.min_conf  # = gate_sweep.table_min_conf
     return GateSettings.model_validate(g)
@@ -179,12 +190,12 @@ def stage1b_settings(s: Settings) -> pl.DataFrame:
     return df
 
 
-def dev_tables(s: Settings, confs: set[float]) -> dict[float, pl.DataFrame]:
+def dev_tables(s: Settings, confs: set[float], with_tracks: bool = False) -> dict[float, pl.DataFrame]:
     """All dev 8/6 windows of the captions' detector, one table per detector min_conf (Stage 1b's loader)."""
     c = s.eval.caption_metrics
     W, S = (float(x) for x in c.grid.split("/"))
     vids = [e.video_id for e in load_videos(s, c.split)]
-    return load_tables(s, s.captioning.windows_from, (W, S), vids, confs)
+    return load_tables(s, s.captioning.windows_from, (W, S), vids, confs, with_tracks=with_tracks)
 
 
 def check_entries(entries: list[GateImpactGate], s: Settings, stage1b: pl.DataFrame,
@@ -213,6 +224,12 @@ def params_text(e: GateImpactGate) -> str:
         p.append(f"{e.signal} > {e.threshold:.6g}")
     if e.mode in USES_DETECTOR:
         p.append(f"{'/'.join(e.classes)} in >= {e.min_frames} frames at conf >= {e.min_conf:g}")
+    if e.mode in USES_TRACK:
+        sig = [f"travel >= {e.travel_min:g}" if e.travel_min is not None else None,
+               f"shape >= {e.shape_min:g}" if e.shape_min is not None else None,
+               f"entry/exit of tracks >= {e.entry_min_track_s:g} s" if e.entry_min_track_s is not None else None]
+        p.append(f"{'/'.join(e.classes)} at conf >= {e.min_conf:g}, >= {e.min_obs} boxes: "
+                 + " or ".join(x for x in sig if x))
     if e.mode != "none":
         p.append(f"heartbeat {'on' if e.heartbeat else 'off'}")
     return "; ".join(p) or "keep every window"
@@ -238,7 +255,8 @@ def load_shortlist(s: Settings) -> tuple[dict[str, GateSettings], dict[str, set[
     if not entries:
         raise SystemExit("eval.gate_impact.shortlist is empty: run `shortlist` and approve a list first")
     gates = {e.id: to_gate(e, s.gate) for e in entries}
-    tables = dev_tables(s, {g.detector.min_conf for g in gates.values()} | {s.gate.detector.min_conf})
+    tables = dev_tables(s, {g.detector.min_conf for g in gates.values()} | {s.gate.detector.min_conf},
+                        with_tracks=any(g.mode in USES_TRACK for g in gates.values()))
     checks = check_entries(entries, s, stage1b_settings(s), tables)
     kept = {gid: kept_keys(tables[g.detector.min_conf], g) for gid, g in gates.items()}
     return gates, kept, checks, tables[s.gate.detector.min_conf]
@@ -327,7 +345,7 @@ def pick_examples(cands: list[dict], n: int, seed: int) -> list[dict]:
 
 def cmd_shortlist(s: Settings, args) -> int:
     gi, c = s.eval.gate_impact, s.eval.caption_metrics
-    run = start_run(s.paths.runs, "gate_impact", "shortlist")
+    run = start_run(s.paths.runs, RUNS, "shortlist")
     st1b = stage1b_settings(s)
     proposal = propose_shortlist(st1b, gi.skip_targets)
 
@@ -393,7 +411,7 @@ def prepare(s: Settings) -> dict:
 
 def cmd_dryrun(s: Settings, args) -> int:
     gi, c = s.eval.gate_impact, s.eval.caption_metrics
-    run = start_run(s.paths.runs, "gate_impact", "dryrun")
+    run = start_run(s.paths.runs, RUNS, "dryrun")
     P = prepare(s)
     gates, checks, events, caps, items = P["gates"], P["checks"], P["events"], P["caps"], P["items"]
     dense_res, keys, cached, none_items = P["dense_res"], P["keys"], P["cached"], P["none_items"]
@@ -476,7 +494,7 @@ def cmd_judge(s: Settings, args) -> int:
           f"estimate ${est:.2f} at ${c.judge_per_call_usd}/call")
     if est > s.judge.cost_confirm_usd and not args.yes:
         raise SystemExit(f"estimate above judge.cost_confirm_usd ({s.judge.cost_confirm_usd}); rerun with --yes")
-    run = start_run(s.paths.runs, "gate_impact", "judge")
+    run = start_run(s.paths.runs, RUNS, "judge")
     _, billed = run_judge(s, list(first.values()))
     rows, summ = run_judge(s, items)
     if summ["billed_calls"]:
@@ -537,10 +555,42 @@ def pareto_mask(cost: list[float], value: list[float]) -> list[bool]:
             for ci, vi in zip(cost, value)]
 
 
+def busy_windows(events: pl.DataFrame, windows: pl.DataFrame, min_overlap_s: float) -> set[tuple[str, int]]:
+    """Windows that overlap at least one UCA event by >= min(min_overlap_s, duration): "something
+    annotated happens here". The rest are this stage's quiet windows. Defined by the labels, not by
+    any gate's signal, so it can't favour one gate."""
+    by_vid: dict[str, list[dict]] = {}
+    for r in windows.select("video_id", "window_idx", "start", "end").iter_rows(named=True):
+        by_vid.setdefault(r["video_id"], []).append(r)
+    return {(e["video_id"], w["window_idx"]) for e in events.iter_rows(named=True)
+            for w in overlapping_windows(by_vid.get(e["video_id"], []), e["start"], e["end"], min_overlap_s)}
+
+
+def still_keep_rate(gate: GateSettings, stride_s: float) -> float | None:
+    """Share of windows a gate keeps on truly still footage (no pixel changes, nothing detected).
+    Any gate that needs motion keeps only its heartbeat windows: one every heartbeat_s, i.e.
+    stride_s / heartbeat_s of all windows (6 s / 30 s = 1 in 5). None for detector-only gates: on a
+    still scene with a parked car they keep every window, so "still" doesn't pin their rate down."""
+    if gate.mode == "none":
+        return 1.0
+    if gate.mode == "detector":
+        return None
+    return min(1.0, stride_s / gate.heartbeat_s) if gate.heartbeat else 0.0
+
+
+def project_per_day(windows_per_day: float, share: float, keep_busy: float, keep_quiet: float,
+                    cost_busy: float, cost_quiet: float) -> float:
+    """Cost per camera-day for a camera whose windows are `share` busy: windows/day x (busy share x
+    busy keep rate x cost per kept busy window + quiet share x quiet keep rate x cost per kept quiet
+    window). Example: 14,400 windows/day, 10% busy, `default` keeps 78% busy / 44% quiet at
+    ~$0.0035 / ~$0.0030 per window -> 14,400 x (0.1 x 0.78 x 0.0035 + 0.9 x 0.44 x 0.0030) = ~$21."""
+    return windows_per_day * (share * keep_busy * cost_busy + (1 - share) * keep_quiet * cost_quiet)
+
+
 def latest_gate_impact_run(s: Settings, suffix: str) -> Path:
-    runs = sorted((s.paths.runs / "gate_impact").glob(f"*_{suffix}"))
+    runs = sorted((s.paths.runs / RUNS).glob(f"*_{suffix}"))
     if not runs:
-        raise SystemExit(f"no gate_impact run ending in _{suffix}")
+        raise SystemExit(f"no {RUNS} run ending in _{suffix}")
     return runs[-1]
 
 
@@ -568,7 +618,7 @@ def cmd_metrics(s: Settings, args) -> int:
     gi, c = s.eval.gate_impact, s.eval.caption_metrics
     jrun = latest_gate_impact_run(s, "judge")
     P = prepare(s)
-    run = start_run(s.paths.runs, "gate_impact", "metrics")
+    run = start_run(s.paths.runs, RUNS, "metrics")
     gates, kept, events, caps = P["gates"], P["kept"], P["events"], P["caps"]
     gids, models = list(gates), ["qwen", "gemini"]
     entries = {e.id: e for e in gi.shortlist}
@@ -669,6 +719,43 @@ def cmd_metrics(s: Settings, args) -> int:
     heartbeat_floor = {"heartbeat_s": s.gate.heartbeat_s, "heartbeat_windows": len(hb_keys), "total_windows": n_total,
                        "gemini_usd_per_camera_day": {p: hb_cost[p]["per_camera_day"] for p in prices},
                        "qwen_gpu_hours_per_camera_day": qwen_gpu_dense * len(hb_keys) / n_total}
+
+
+    # ---- Part D: cost sensitivity to how busy the camera is. Recall is per event and does not depend on
+    # how much quiet footage surrounds an event; cost does, and dev (UCA clips cut around incidents) is busy.
+    S_ = float(c.grid.split("/")[1])
+    per_day = 24 * 3600 / S_
+    busy = busy_windows(events, wins["gemini"], c.min_overlap_s)
+    allw = set(wins["gemini"].select("video_id", "window_idx").iter_rows())
+    quiet_w = allw - busy
+    qwen_s_per_window = rc["qwen"]["wall_s"] / rc["qwen"]["called_windows"]
+    dense_cls = {p: {cls: gemini_cost(keep_filter(wins["gemini"], ks), prices[p], 1.0)["cost_usd"] / len(ks)
+                     for cls, ks in (("busy", busy), ("quiet", quiet_w))} for p in prices}
+    sens = []
+    for gid in gids:
+        kb, kq = kept[gid] & busy, kept[gid] & quiet_w
+        rate_b, rate_q = len(kb) / len(busy), len(kq) / len(quiet_w)
+        still = still_keep_rate(gates[gid], S_)
+        for p in prices:
+            cb = gemini_cost(keep_filter(wins["gemini"], kb), prices[p], 1.0)["cost_usd"] / len(kb) if kb else 0.0
+            cq = gemini_cost(keep_filter(wins["gemini"], kq), prices[p], 1.0)["cost_usd"] / len(kq) if kq else 0.0
+            # on still footage the kept quiet windows are heartbeat windows: priced like dense quiet windows
+            cq_still = dense_cls[p]["quiet"]
+            for share in [*gi.activity_shares, len(busy) / len(allw)]:
+                for scen, k_q, c_q in (("uca_quiet", rate_q, cq), ("still", still, cq_still)):
+                    if k_q is None:
+                        continue
+                    sens.append({"gate": gid, "scenario": scen, "price": p, "activity_share": share,
+                                 "is_dev_mix": share == len(busy) / len(allw),
+                                 "keep_busy": rate_b, "keep_quiet": k_q,
+                                 "gemini_usd_per_camera_day": project_per_day(per_day, share, rate_b, k_q, cb, c_q),
+                                 "qwen_gpu_hours_per_camera_day": per_day * (share * rate_b + (1 - share) * k_q)
+                                 * qwen_s_per_window / 3600})
+    SENS = pl.DataFrame(sens)
+    SENS.write_csv(run / "cost_sensitivity.csv")
+    sens_meta = {"windows_per_day": per_day, "busy_windows": len(busy), "quiet_windows": len(quiet_w),
+                 "dev_activity_share": len(busy) / len(allw), "qwen_gpu_s_per_window": qwen_s_per_window,
+                 "dense_gemini_usd_per_window_steady": dense_cls}
 
     # ---- headline (one row per gate)
     head = []
@@ -819,7 +906,7 @@ def cmd_metrics(s: Settings, args) -> int:
                           "qwen_gpu_hours_per_camera_day": qwen_gpu_dense,
                           "qwen_basis": {k: rc["qwen"][k] for k in ("called_windows", "called_footage_hours", "wall_s",
                                                                     "gpu_s_per_footage_hour")}},
-           "heartbeat_floor": heartbeat_floor, "metrics": M}
+           "heartbeat_floor": heartbeat_floor, "cost_sensitivity": sens_meta, "metrics": M}
     write_json_atomic(out, run / "metrics.json")
     pl.DataFrame([{"video_id": v, "key": k, **stats[k][v]} for k in stats for v in vids]).write_csv(run / "per_video_stats.csv")
 
@@ -1108,6 +1195,72 @@ def cmd_report(s: Settings, args) -> int:
       f"the kept-window share. This assumes the time per window stays the same at lower load. It may not: with fewer "
       f"windows arriving, vLLM batches fewer requests together and each window can take longer.\n")
 
+    # ---- cost sensitivity
+    SENS = pl.read_csv(run / "cost_sensitivity.csv").filter(pl.col("price") == "steady")
+    sm = J["cost_sensitivity"]
+    shares = sorted(set(SENS.filter(~pl.col("is_dev_mix"))["activity_share"].to_list()))
+    w("## How cost depends on how busy the camera is\n")
+    w(f"The per-camera-day costs above assume a camera that looks like the dev clips, and the dev clips are UCA videos "
+      f"cut around incidents: {_pct(sm['dev_activity_share'])} of their windows overlap an annotated event. A real "
+      f"camera is mostly quiet. Recall does not depend on this (it is measured per event, and an event's windows are "
+      f"the same however much quiet footage surrounds it), but cost does. So the cost is projected for cameras with "
+      f"other activity shares:\n")
+    w(f"- **Busy window** = overlaps a UCA event (≥ min(1 s, duration)); {sm['busy_windows']} dev windows. **Quiet** = "
+      f"the other {sm['quiet_windows']}. Defined from the labels, not from any gate's signal.")
+    w(f"- Cost per camera-day = {sm['windows_per_day']:,.0f} windows/day × (busy share × gate's keep rate on busy windows "
+      f"× mean Gemini cost of a kept busy window + quiet share × keep rate on quiet windows × mean cost of a kept quiet "
+      f"window). Steady price; `cost_sensitivity.csv` also has the intro price and Qwen GPU-hours.")
+    w("- **Scenario A, UCA-like quiet footage:** quiet keep rates as measured on dev. Dev's quiet windows are not "
+      "still (people and cars in the background, between annotated events), so gates keep many of them: an upper "
+      "estimate for a real camera's quiet hours.")
+    w(f"- **Scenario B, truly still quiet footage:** no pixel changes, nothing detected. Every gate that needs motion "
+      f"keeps only its heartbeat windows there: 1 in {s.gate.heartbeat_s / float(c.grid.split('/')[1]):g} with heartbeat "
+      f"on, none without. Detector-only gates are left out: a parked car in a still scene makes them keep every window, "
+      f"so \"still\" does not fix their rate. A lower estimate: real night footage has noise, lighting changes and "
+      f"headlights that a motion gate will keep.\n")
+    for scen, title in (("uca_quiet", "Scenario A: quiet footage like dev's quiet windows"),
+                        ("still", "Scenario B: quiet footage truly still")):
+        sub = SENS.filter(pl.col("scenario") == scen)
+        w(f"**{title}** — Gemini $ per camera-day (steady price), by share of busy windows\n")
+        w("| # | Gate | Keep rate busy | Keep rate quiet | " + " | ".join(f"{_pct(x)} busy" for x in shares)
+          + f" | Dev mix ({_pct(sm['dev_activity_share'])}) |")
+        w("|---|---|---|---|" + "---|" * (len(shares) + 1))
+        for gid in gids:
+            rows = sub.filter(pl.col("gate") == gid)
+            if rows.is_empty():
+                continue
+            r0 = rows.row(0, named=True)
+            vals = [rows.filter((pl.col("activity_share") - x).abs() < 1e-9)["gemini_usd_per_camera_day"][0] for x in shares]
+            dev = rows.filter(pl.col("is_dev_mix"))["gemini_usd_per_camera_day"][0]
+            w(f"| {num[gid]} | `{gid}` | {_pct(r0['keep_busy'])} | {_pct(r0['keep_quiet'])} | "
+              + " | ".join(f"${v:.2f}" for v in vals) + f" | ${dev:.2f} |")
+        w("")
+    entries_hb = {e.id: (e.heartbeat if e.mode != "none" else None) for e in s.eval.gate_impact.shortlist}
+    a = {r["gate"]: r for r in SENS.filter((pl.col("scenario") == "still") & ((pl.col("activity_share") - 0.10).abs() < 1e-9)).iter_rows(named=True)}
+    b = {r["gate"]: r for r in SENS.filter((pl.col("scenario") == "uca_quiet") & ((pl.col("activity_share") - 0.10).abs() < 1e-9)).iter_rows(named=True)}
+    if "default" in a and "md_dfp90_q25_c0.3_f1_pva_hb0" in a:
+        hb_on = [a[x]["gemini_usd_per_camera_day"] for x in a if x != "none" and entries_hb.get(x)]
+        hb_off = [a[x]["gemini_usd_per_camera_day"] for x in a if x != "none" and entries_hb.get(x) is False]
+        saved = o[("mot_dfp90_q50_hb0", g)]["lost"] - o[("mot_dfp90_q50_hb1", g)]["lost"]
+        w("What changes on a quiet camera (10% busy):\n")
+        w(f"- **The heartbeat dominates the cost.** On still footage, every heartbeat gate costs about "
+          f"${min(hb_on):.0f}–{max(hb_on):.0f} per camera-day whatever its threshold (`default` ${a['default']['gemini_usd_per_camera_day']:.2f}), because 1 in 5 "
+          f"windows is always kept; the same gates without a heartbeat cost "
+          f"${min(hb_off):.0f}–{max(hb_off):.0f} "
+          f"(`md_dfp90_q25_c0.3_f1_pva_hb0` ${a['md_dfp90_q25_c0.3_f1_pva_hb0']['gemini_usd_per_camera_day']:.2f}). On dev, "
+          f"the heartbeat looked cheap (it adds a few dozen windows to busy clips); on a quiet camera it is most of the "
+          f"bill. What it buys is recall on slow events (Part B: at q50 it saves {saved} Gemini events) and a regular look "
+          f"at the scene.")
+        w(f"- **Scenario B flatters the lowest thresholds.** `mot_dfp90_q10_hb0` costs only "
+          f"${a['mot_dfp90_q10_hb0']['gemini_usd_per_camera_day']:.2f} there, but its threshold is exactly 0: a window is "
+          f"kept if, in at least 10% of its frames, any pixel changes by more than 25 grey levels after blurring. On "
+          f"real quiet footage, sensor noise at night, a flickering light or a moving tree does that easily, so this "
+          f"gate is the one most likely to behave like scenario A ($"
+          f"{b['mot_dfp90_q10_hb0']['gemini_usd_per_camera_day']:.2f}) or worse. Higher thresholds (`default` 0.005, "
+          f"q50 0.011) leave a margin for such noise.")
+        w("- **The truth for a real camera is between A and B** and depends on how much its quiet hours move (night "
+          "noise, trees, traffic in the background). Only long real footage can say where; see Notes for later.\n")
+
     w("## Paired bootstrap over videos (Part E)\n")
     w(f"{c.bootstrap_resamples} resamples of the 32 dev videos with replacement, seed {c.seed}, the same function as 3b. "
       f"Every quantity in a comparison is recomputed on the same resample, so per-video difficulty cancels. Values: "
@@ -1159,19 +1312,22 @@ def cmd_report(s: Settings, args) -> int:
     w(f"- **Heartbeat floor**: ${hb['gemini_usd_per_camera_day']['steady']:.2f} per camera-day minimum for any "
       f"heartbeat gate.")
     w("- **Hallucination proxy** is not comparable across gates (see Part C).")
-    w("- **Cost per camera-day** extrapolates 1.1 h of dev footage (short, anomaly-heavy UCA clips) to 24 h. A real "
-      "camera with long quiet periods would likely see higher skip rates, so real costs under a gate are likely lower "
-      "than these; this is not measured here.\n")
+    w("- **Cost per camera-day** in the headline extrapolates 1.1 h of busy dev footage (70% of windows overlap an "
+      "event) to 24 h. The sensitivity section projects quieter cameras, but both of its scenarios are assumptions "
+      "about quiet footage, not measurements.\n")
 
     w("## Notes for later\n")
     w("- The gates mostly lose lead-up and aftermath events (arrivals, departures). If investigation questions need "
       "those, a retrieval-level eval should weigh them; a gate that keeps a low-rate sample of quiet windows (a "
       "denser heartbeat) is the obvious knob.")
     w("- Measure Qwen throughput at the kept-window rate of the chosen gate instead of scaling (batching efficiency).")
-    w("- Skip rates on these short anomaly-rich clips understate what a gate saves on real 24 h footage; a cost check "
-      "on long normal footage would make the per-camera-day numbers realistic.")
     w("- The judge's answer changes when windows are removed; a judge-consistency check on gated vs dense inputs "
       "(same event, subset of windows) would bound that noise.")
+    w("- **Long-footage check before choosing a gate for deployment.** Run Stage 1 and the shortlisted gates on several "
+      "hours of continuous footage from one camera, ideally including night (no captions or labels needed): measure "
+      "each gate's real skip rate, how often motion noise (night, rain, trees, headlights) keeps empty windows, and the "
+      "real heartbeat share. That places the real cost between scenarios A and B above and tells whether the heartbeat "
+      "is worth its floor. Compare gates by absolute threshold, not by dev quantile, there.")
     (run / "summary.md").write_text("\n".join(L) + "\n")
     print(f"wrote {run / 'summary.md'}")
     return 0
@@ -1181,9 +1337,16 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m anveshan.eval.gate_impact", description=__doc__.split("\n")[0])
     ap.add_argument("command", choices=["shortlist", "dryrun", "judge", "metrics", "report"])
     ap.add_argument("--yes", action="store_true", help="skip the cost confirmation")
+    ap.add_argument("--section", default="gate_impact",
+                    help="eval config section with the shortlist (gate_impact = Stage 3c, gate_impact_track = Stage 1c); "
+                         "runs go to runs/<section>/")
     ap.add_argument("--config", type=Path, default=None)
     a = ap.parse_args(argv)
     s = load_settings(a.config) if a.config else load_settings()
+    if a.section != "gate_impact":  # same code, another shortlist: swap the section in, keep its runs apart
+        global RUNS
+        RUNS = a.section
+        s = s.model_copy(update={"eval": s.eval.model_copy(update={"gate_impact": getattr(s.eval, a.section)})})
     if (s.eval.gate_impact is None or s.eval.caption_metrics is None or s.eval.gate_eval is None
             or s.captioning is None or s.judge is None):
         raise SystemExit("config needs eval.gate_impact, eval.caption_metrics, eval.gate_eval, captioning and judge")

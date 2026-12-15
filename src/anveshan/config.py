@@ -171,7 +171,21 @@ class GateDetectorSettings(BaseModel):
     min_conf: float = Field(0.4, ge=0, le=1)
 
 
-GateMode = Literal["none", "motion", "detector", "motion_and_detector"]
+class GateTrackSettings(BaseModel):
+    """Stage 1c `track` mode: keep a window when a tracked object of `classes` is active. Every number is
+    object-relative (body sizes, see anveshan.ingest.track_activity) or in seconds, never a dataset
+    quantile. No defaults: values come from the sweep file or the config that sets this mode."""
+
+    classes: list[str]
+    min_conf: float = Field(ge=0, le=1)  # boxes counted for geometry; tracks below it never qualify
+    min_obs: int = Field(ge=2)  # strong boxes a track needs in the window for travel / shape
+    travel_min: float | None = Field(ge=0)  # null = travel off
+    shape_min: float | None = Field(ge=0)  # null = shape off
+    shape_min_size_px: float = Field(ge=0)  # shape ignored for smaller boxes (sqrt(w*h))
+    entry_min_track_s: float | None = Field(ge=0)  # entry/exit counts for tracks at least this long; null = off
+
+
+GateMode = Literal["none", "motion", "detector", "motion_and_detector", "track"]
 
 
 class GateSettings(BaseModel):
@@ -180,6 +194,13 @@ class GateSettings(BaseModel):
     heartbeat_s: float = Field(30.0, gt=0)
     motion: GateMotionSettings = Field(default_factory=GateMotionSettings)
     detector: GateDetectorSettings = Field(default_factory=GateDetectorSettings)
+    track: GateTrackSettings | None = None  # required by mode `track`, ignored by the others
+
+    @model_validator(mode="after")
+    def _track_needs_settings(self) -> "GateSettings":
+        if self.mode == "track" and self.track is None:
+            raise ValueError("gate mode `track` needs a `track:` section")
+        return self
 
 
 # ---------------------------------------------------------------- captioning (stage 2)
@@ -425,6 +446,12 @@ class GateImpactGate(BaseModel):
     min_conf: float | None = None
     min_frames: int | None = None
     classes: list[str] | None = None
+    # mode track only (Stage 1c): object-relative thresholds, see GateTrackSettings
+    min_obs: int | None = None
+    travel_min: float | None = None
+    shape_min: float | None = None
+    shape_min_size_px: float | None = None
+    entry_min_track_s: float | None = None
 
     @model_validator(mode="after")
     def _params(self) -> "GateImpactGate":
@@ -433,6 +460,9 @@ class GateImpactGate(BaseModel):
         if self.mode in ("detector", "motion_and_detector") and (
                 self.min_conf is None or self.min_frames is None or not self.classes):
             raise ValueError(f"gate {self.id}: mode {self.mode} needs min_conf, min_frames and classes")
+        if self.mode == "track" and (self.min_conf is None or self.min_obs is None or not self.classes
+                                     or self.shape_min_size_px is None):
+            raise ValueError(f"gate {self.id}: mode track needs classes, min_conf, min_obs and shape_min_size_px")
         return self
 
 
@@ -447,6 +477,7 @@ class GateImpactSettings(BaseModel):
     caption_metrics_run: Path  # Stage 3b dense metrics (reference numbers, cost)
     skip_targets: list[float] = Field(default_factory=lambda: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
     dryrun_examples: int = Field(3, ge=0)  # partly-gated events judged and shown by `dryrun`
+    activity_shares: list[float] = Field(default_factory=lambda: [0.05, 0.10, 0.25, 0.50])  # cost sensitivity
     shortlist: list[GateImpactGate] = Field(default_factory=list)
 
     @field_validator("gate_eval_run", "caption_judge_run", "caption_metrics_run")
@@ -462,12 +493,49 @@ class GateImpactSettings(BaseModel):
         return self
 
 
+class TrackGateSanityCase(BaseModel):
+    """One hand-picked (video, track, interval) whose signals are checked by eye in Stage 1c Part A."""
+
+    label: str
+    video_id: str
+    track_id: int
+    start: float
+    end: float
+
+
+class TrackGateSettings(BaseModel):
+    """Stage 1c: track-activity gate signals and comparisons (anveshan.eval.track_gate). No threshold here
+    is a dataset quantile: every number is in object-relative units (body sizes) or seconds."""
+
+    split: Literal["dev"] = "dev"
+    grid: str = "8/6"
+    detector: str  # Stage 1 weights file whose detections/tracks are used
+    class_groups: dict[str, list[str]]  # e.g. person: [person], vehicle: [car, ...]
+    min_conf: float = Field(ge=0, le=1)  # boxes counted for geometry
+    min_obs: int = Field(ge=2)  # strong boxes a track needs in a window for travel/shape
+    min_track_s: float = Field(ge=0)  # shorter tracks never count as an entry/exit
+    min_shape_size_px: float = Field(ge=0)  # shape is ignored for smaller boxes (pixel jitter)
+    preview_travel: list[float]  # Part A keep-rate preview only (no coverage)
+    preview_shape: list[float]
+    sanity_cases: list[TrackGateSanityCase] = Field(default_factory=list)
+    sweep: Path  # Part B sweep file; `compare` reads the latest gate_eval run made from it
+    reference_run: Path  # Stage 1b run: motion Pareto front for plots + the existing-gates reproduction check
+    shortlist_skip_targets: list[float] = Field(default_factory=list)  # Part C: one track Pareto point per target
+
+    @field_validator("sweep", "reference_run")
+    @classmethod
+    def _absolute(cls, v: Path) -> Path:
+        return v if v.is_absolute() else ROOT / v
+
+
 class EvalSettings(BaseModel):
     # Only the keys used by typed code are modelled; eval.selection etc. are read by scripts.
     gate_eval: GateEvalSettings | None = None
     judge_select: JudgeSelectSettings | None = None
     caption_metrics: CaptionMetricsSettings | None = None
     gate_impact: GateImpactSettings | None = None
+    gate_impact_track: GateImpactSettings | None = None  # Stage 1c Part D: same schema, track-gate shortlist
+    track_gate: TrackGateSettings | None = None
 
 
 # ---------------------------------------------------------------- root

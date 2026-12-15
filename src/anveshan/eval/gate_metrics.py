@@ -15,7 +15,7 @@ import polars as pl
 EPS = 1e-9  # float tolerance: window grids are built as i * stride, which accumulates rounding error
 
 # Simpler gates win ties in best_at_target: fewer moving parts to tune and explain.
-MODE_ORDER = {"none": 0, "motion": 1, "detector": 2, "motion_and_detector": 3}
+MODE_ORDER = {"none": 0, "motion": 1, "detector": 2, "motion_and_detector": 3, "track": 4}
 
 
 # ---------------------------------------------------------------- intervals and coverage
