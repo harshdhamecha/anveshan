@@ -171,3 +171,25 @@ def test_pareto_mask_cheaper_and_better():
     # cost, value: (10, .5) is dominated by (8, .6); (8, .6) and (5, .4) trade off
     assert gi.pareto_mask([10, 8, 5], [0.5, 0.6, 0.4]) == [False, True, True]
     assert gi.pareto_mask([10, 8], [0.7, 0.7]) == [False, True]  # same value, cheaper wins
+
+
+def test_busy_windows_use_the_overlap_rule():
+    w = pl.DataFrame({"video_id": ["v"] * 3, "window_idx": [0, 1, 2], "start": [0.0, 6.0, 12.0],
+                      "end": [8.0, 14.0, 20.0]})
+    ev = pl.DataFrame({"video_id": ["v"], "start": [7.5], "end": [9.0]})  # 0.5 s into w0, 1.5 s into w1
+    assert gi.busy_windows(ev, w, 1.0) == {("v", 1)}
+
+
+def test_still_keep_rate_is_the_heartbeat_share_for_motion_gates():
+    motion = GateSettings(mode="motion", heartbeat=True, heartbeat_s=30.0)
+    assert gi.still_keep_rate(motion, 6.0) == pytest.approx(0.2)  # 1 window in 5
+    assert gi.still_keep_rate(motion.model_copy(update={"heartbeat": False}), 6.0) == 0.0
+    assert gi.still_keep_rate(DEFAULT, 6.0) == pytest.approx(0.2)  # motion_and_detector needs motion too
+    assert gi.still_keep_rate(GateSettings(mode="detector"), 6.0) is None
+    assert gi.still_keep_rate(GateSettings(mode="none", heartbeat=False), 6.0) == 1.0
+
+
+def test_project_per_day_weights_busy_and_quiet_windows():
+    # 1000 windows/day, 10% busy: 100 busy x 0.5 kept x $2 + 900 quiet x 0.1 kept x $1 = 100 + 90
+    assert gi.project_per_day(1000, 0.1, 0.5, 0.1, 2.0, 1.0) == pytest.approx(190.0)
+    assert gi.project_per_day(1000, 0.1, 1.0, 1.0, 1.0, 1.0) == pytest.approx(1000.0)  # dense, flat price
