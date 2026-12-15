@@ -213,6 +213,11 @@ class GridSettings(BaseModel):
 
 class QwenCaptionSettings(BaseModel):
     tag: str = "qwen3vl8b-fp8"
+    # Stage 2's v1 captions; readers that must stay on them (Stage 3a labels, Stage 3c baselines) use this.
+    stage2_tag: str = "qwen3vl8b-fp8"
+    prompt_version: int | None = Field(None, ge=1)  # None: captioning.prompt_version
+    upscale: float = Field(1.0, ge=1.0, le=4.0)
+    upscale_interpolation: Literal["cubic", "linear", "nearest"] = "cubic"
     model: str = "Qwen/Qwen3-VL-8B-Instruct-FP8"
     base_url: str = "http://localhost:8000/v1"
     concurrency: int = Field(16, ge=1)
