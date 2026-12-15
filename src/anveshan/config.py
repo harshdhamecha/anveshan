@@ -3,7 +3,7 @@
 Loads configs/default.yaml and .env into a single Pydantic settings object.
 
 Implemented sections: paths, perception, windows, gate (stage 1), captioning (stage 2), judge (stage 3a),
-eval.gate_eval, eval.judge_select. The other sections (vllm, models,
+eval.gate_eval, eval.judge_select, eval.caption_metrics, eval.gate_impact. The other sections (vllm, models,
 indexing, agent, eval) are still stubs and are ignored when loading; they will be filled in by the
 stages that use them.
 
@@ -410,11 +410,64 @@ class CaptionMetricsSettings(BaseModel):
         return [p if p.is_absolute() else ROOT / p for p in v]
 
 
+class GateImpactGate(BaseModel):
+    """One shortlisted gate for Stage 3c: a Stage 1b setting ID and its exact parameters.
+
+    The parameters are resolved (absolute motion threshold, not a quantile) so the config alone says
+    what the gate does; gate_impact checks them against Stage 1b's settings.csv on every run.
+    """
+
+    id: str
+    mode: GateMode
+    heartbeat: bool = False
+    signal: str | None = None
+    threshold: float | None = None
+    min_conf: float | None = None
+    min_frames: int | None = None
+    classes: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _params(self) -> "GateImpactGate":
+        if self.mode in ("motion", "motion_and_detector") and (self.signal is None or self.threshold is None):
+            raise ValueError(f"gate {self.id}: mode {self.mode} needs signal and threshold")
+        if self.mode in ("detector", "motion_and_detector") and (
+                self.min_conf is None or self.min_frames is None or not self.classes):
+            raise ValueError(f"gate {self.id}: mode {self.mode} needs min_conf, min_frames and classes")
+        return self
+
+
+class GateImpactSettings(BaseModel):
+    """Stage 3c: what each shortlisted gate does to caption recall and cost (anveshan.eval.gate_impact).
+
+    Grid, split, labels, prices, seed and bootstrap size come from eval.caption_metrics.
+    """
+
+    gate_eval_run: Path  # Stage 1b run: settings.csv (coverage recall, skip rate per setting)
+    caption_judge_run: Path  # Stage 3b dense judge results (the reference)
+    caption_metrics_run: Path  # Stage 3b dense metrics (reference numbers, cost)
+    skip_targets: list[float] = Field(default_factory=lambda: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
+    dryrun_examples: int = Field(3, ge=0)  # partly-gated events judged and shown by `dryrun`
+    shortlist: list[GateImpactGate] = Field(default_factory=list)
+
+    @field_validator("gate_eval_run", "caption_judge_run", "caption_metrics_run")
+    @classmethod
+    def _absolute(cls, v: Path) -> Path:
+        return v if v.is_absolute() else ROOT / v
+
+    @model_validator(mode="after")
+    def _unique(self) -> "GateImpactSettings":
+        ids = [g.id for g in self.shortlist]
+        if len(ids) != len(set(ids)):
+            raise ValueError("eval.gate_impact.shortlist: duplicate ids")
+        return self
+
+
 class EvalSettings(BaseModel):
     # Only the keys used by typed code are modelled; eval.selection etc. are read by scripts.
     gate_eval: GateEvalSettings | None = None
     judge_select: JudgeSelectSettings | None = None
     caption_metrics: CaptionMetricsSettings | None = None
+    gate_impact: GateImpactSettings | None = None
 
 
 # ---------------------------------------------------------------- root

@@ -230,3 +230,21 @@ eval:
     gemini_prices:                # USD per 1M tokens; thinking tokens are billed as output (Stage 2 checks: recorded separately)
       steady: {input: 1.50, output: 7.50}                        # headline
       intro: {input: 0.75, output: 3.75, until: "2026-12-31"}    # footnote (what Stage 2's run was billed at)
+  gate_impact:                    # stage 3c: anveshan.eval.gate_impact. Gating = dropping the skipped windows' dense captions
+    gate_eval_run: runs/gate_eval/20261210-185326_00491d5                    # Stage 1b: settings.csv (coverage, skip rate)
+    caption_judge_run: runs/caption_metrics/20261214-161448_93b87a1_judge    # Stage 3b: dense judge results
+    caption_metrics_run: runs/caption_metrics/20261214-161859_93b87a1_metrics  # Stage 3b: dense reference numbers
+    skip_targets: [0.10, 0.20, 0.30, 0.40, 0.50, 0.60]   # Part A: one coverage-Pareto setting nearest each skip rate
+    dryrun_examples: 3            # Part B dry run: partly-gated events judged and shown (dense vs gated input)
+    shortlist:                    # Part A, approved 2026-12-14: Stage 1b ids + exact resolved parameters (checked
+                                  # against Stage 1b settings.csv on every run; thresholds are full precision)
+      - {id: none, mode: none, heartbeat: false}
+      - {id: det_c0.3_f2_pva_hb1, mode: detector, heartbeat: true, min_conf: 0.3, min_frames: 2, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse]}
+      - {id: det_c0.3_f2_pva_hb0, mode: detector, heartbeat: false, min_conf: 0.3, min_frames: 2, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse]}
+      - {id: mot_dfp90_q10_hb0, mode: motion, heartbeat: false, signal: diff_frac_p90, threshold: 0.0}
+      - {id: md_dfp90_q25_c0.3_f1_pva_hb1, mode: motion_and_detector, heartbeat: true, signal: diff_frac_p90, threshold: 0.0016384854214265942, min_conf: 0.3, min_frames: 1, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse]}
+      - {id: md_dfp90_q25_c0.3_f1_pva_hb0, mode: motion_and_detector, heartbeat: false, signal: diff_frac_p90, threshold: 0.0016384854214265942, min_conf: 0.3, min_frames: 1, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse]}
+      - {id: default, mode: motion_and_detector, heartbeat: true, signal: diff_frac_p90, threshold: 0.005, min_conf: 0.4, min_frames: 2, classes: [person, bicycle, car, motorcycle, bus, truck]}
+      - {id: mot_dfp90_q50_hb1, mode: motion, heartbeat: true, signal: diff_frac_p90, threshold: 0.010983792971819641}
+      - {id: mot_dfp90_q50_hb0, mode: motion, heartbeat: false, signal: diff_frac_p90, threshold: 0.010983792971819641}
+      - {id: mot_dfp90_q75_hb1, mode: motion, heartbeat: true, signal: diff_frac_p90, threshold: 0.04587422721087933}
