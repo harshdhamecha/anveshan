@@ -107,8 +107,22 @@ def encode_frames(frames: list[np.ndarray], fps: float, path: Path, crf: int) ->
         w.close()
 
 
-def model_clip_paths(root: Path, grid: str, fps: float, w: Window) -> tuple[Path, Path]:
-    d = root / "model" / grid / f"fps{fps:g}" / w.video_id
+INTERPOLATIONS = ("cubic", "linear", "nearest")
+
+
+def resize_frames(imgs: list[np.ndarray], scale: float, interp: str) -> list[np.ndarray]:
+    """Upscale every frame by `scale` with cv2 (Stage 3c: Qwen sees 320x240 sources at 2x)."""
+    if scale == 1:
+        return imgs
+    import cv2
+
+    flag = {"cubic": cv2.INTER_CUBIC, "linear": cv2.INTER_LINEAR, "nearest": cv2.INTER_NEAREST}[interp]
+    return [cv2.resize(im, None, fx=scale, fy=scale, interpolation=flag) for im in imgs]
+
+
+def model_clip_paths(root: Path, grid: str, fps: float, w: Window, scale: float = 1.0) -> tuple[Path, Path]:
+    # native-size clips keep their original folder, so Stage 2's clips stay valid
+    d = root / "model" / grid / (f"fps{fps:g}" if scale == 1 else f"fps{fps:g}_x{scale:g}") / w.video_id
     return d / f"{w.window_idx:04d}.mp4", d / f"{w.window_idx:04d}.json"
 
 
@@ -123,33 +137,40 @@ def load_clip_meta(meta_path: Path) -> dict | None:
         return None
 
 
-def _clip_ok(meta_path: Path, clip_path: Path, video_sha: str, w: Window, fps: float, crf: int) -> bool:
+def _clip_ok(meta_path: Path, clip_path: Path, video_sha: str, w: Window, fps: float, crf: int,
+             scale: float = 1.0, interp: str = "cubic") -> bool:
     m = load_clip_meta(meta_path)
     return bool(m and clip_path.exists() and m["video_sha256"] == video_sha
                 and m["start"] == w.start and m["end"] == w.end and m["fps"] == fps
-                and m["crf"] == crf and m["clip_format_version"] == CLIP_FORMAT_VERSION)
+                and m["crf"] == crf and m["clip_format_version"] == CLIP_FORMAT_VERSION
+                and m.get("scale", 1.0) == scale and (scale == 1 or m.get("interp") == interp))
 
 
 def build_model_clips(video_path: Path, windows: list[Window], fps: float, crf: int,
-                      root: Path, grid: str, force: bool = False) -> dict[int, dict]:
+                      root: Path, grid: str, force: bool = False, scale: float = 1.0,
+                      interp: str = "cubic") -> dict[int, dict]:
     """Write the model-input clip (+ JSON sidecar) for each window; return sidecars by window_idx.
 
     The video is decoded once at `fps` for all windows; frames are assigned to windows with the
-    same half-open rule Stage 1 uses for window statistics.
+    same half-open rule Stage 1 uses for window statistics. With scale != 1 the frames are resized
+    before encoding and the clips go to their own folder (model_clip_paths).
     """
+    if interp not in INTERPOLATIONS:
+        raise ValueError(f"unknown interpolation {interp!r}")
     video_sha = file_sha256(video_path)
     todo = [w for w in windows
-            if force or not _clip_ok(*reversed(model_clip_paths(root, grid, fps, w)), video_sha, w, fps, crf)]
+            if force or not _clip_ok(*reversed(model_clip_paths(root, grid, fps, w, scale)), video_sha, w, fps,
+                                     crf, scale, interp)]
     if todo:
         frames = list(sample_frames(video_path, fps))
         t = np.array([f.t for f in frames])
         for w in todo:
             sel = np.flatnonzero(window_frame_mask(t, w.start, w.end, w.is_last))
-            clip_path, meta_path = model_clip_paths(root, grid, fps, w)
+            clip_path, meta_path = model_clip_paths(root, grid, fps, w, scale)
             if sel.size == 0:
                 log.warning("%s window %d: no frames in [%.2f, %.2f)", w.video_id, w.window_idx, w.start, w.end)
                 continue
-            imgs = [frames[i].image for i in sel]
+            imgs = resize_frames([frames[i].image for i in sel], scale, interp)
             encode_frames(imgs, fps, clip_path, crf)
             h, wd = _even(imgs[0]).shape[:2]
             meta = {"video_id": w.video_id, "window_idx": w.window_idx, "start": w.start, "end": w.end,
@@ -157,12 +178,14 @@ def build_model_clips(video_path: Path, windows: list[Window], fps: float, crf: 
                     "clip_format_version": CLIP_FORMAT_VERSION, "n_frames": int(sel.size),
                     "frame_times": [round(float(t[i]), 4) for i in sel], "width": wd, "height": h,
                     "audio": False, "clip_sha256": file_sha256(clip_path)}
+            if scale != 1:  # native clips keep Stage 2's sidecar fields exactly
+                meta |= {"scale": scale, "interp": interp}
             tmp = meta_path.with_name(f".{meta_path.name}.tmp-{os.getpid()}")
             tmp.write_text(json.dumps(meta, indent=1))
             tmp.replace(meta_path)
     out = {}
     for w in windows:
-        m = load_clip_meta(model_clip_paths(root, grid, fps, w)[1])
+        m = load_clip_meta(model_clip_paths(root, grid, fps, w, scale)[1])
         if m:
             out[w.window_idx] = m
     return out

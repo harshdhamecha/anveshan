@@ -329,7 +329,7 @@ def make_jobs(s: Settings, e: dict, st: dict, vids: list[str], client, force_cli
 
 
 def cache_tag(s: Settings, e: dict, st: dict) -> str:
-    base = s.captioning.qwen.tag if e["model"] == "qwen" else s.captioning.gemini.tag
+    base = s.captioning.qwen.stage2_tag if e["model"] == "qwen" else s.captioning.gemini.tag
     return f"{base}__tune_{settings_hash(e['model'], st)[:12]}"
 
 
@@ -408,7 +408,7 @@ def stage2_source(s: Settings, e: dict) -> Path:
     from anveshan.ingest.runlog import grid_tag
 
     cfg = s.captioning
-    tag = cfg.qwen.tag if e["model"] == "qwen" else cfg.gemini.tag
+    tag = cfg.qwen.stage2_tag if e["model"] == "qwen" else cfg.gemini.tag
     return s.paths.captions / tag / grid_tag(cfg.grid.length_s, cfg.grid.stride_s)
 
 
@@ -425,7 +425,7 @@ def stage2_tables(s: Settings, e: dict, vids: list[str], out: Path) -> dict:
     from anveshan.eval.caption_metrics import stage2_run_dir
 
     cfg = s.captioning
-    tag = cfg.qwen.tag if e["model"] == "qwen" else cfg.gemini.tag
+    tag = cfg.qwen.stage2_tag if e["model"] == "qwen" else cfg.gemini.tag
     d = stage2_source(s, e)
     wins, _ = caption_tables(s, e, out, vids)
     records = [json.loads((d / r["video_id"] / f"{r['window_idx']:04d}.json").read_text()) for r in wins.iter_rows(named=True)]
@@ -570,7 +570,7 @@ def estimate(s: Settings, e: dict, st: dict, vids: list[str], out: Path) -> dict
 
     cfg, qt = s.captioning, s.eval.qwen_tuning
     gt = grid_tag(cfg.grid.length_s, cfg.grid.stride_s)
-    s2 = pl.read_parquet(s.paths.captions / cfg.qwen.tag / gt / "windows.parquet")
+    s2 = pl.read_parquet(s.paths.captions / cfg.qwen.stage2_tag / gt / "windows.parquet")
     n_win = s2.filter(pl.col("video_id").is_in(vids)).height
     frames = round(cfg.grid.length_s * st["sample_fps"])
     w, h = 320 * st["scale"], 240 * st["scale"]
@@ -583,7 +583,7 @@ def estimate(s: Settings, e: dict, st: dict, vids: list[str], out: Path) -> dict
     pn = load_prompt(st["prompt_version"]).render(st["max_events"], cfg.grid.length_s)
     text = text_stage2 * len("".join(pn)) / len("".join(p1))
     prompt_tokens = vis + text
-    ops = pl.read_csv(stage2_run_dir(s, cfg.qwen.tag) / "ops_summary.csv").row(0, named=True)
+    ops = pl.read_csv(stage2_run_dir(s, cfg.qwen.stage2_tag) / "ops_summary.csv").row(0, named=True)
     s2_wall_per_win = ops["wall_s_per_footage_hour"] * ops["footage_hours"] / ops["windows"]
     ratio = prompt_tokens / float(s2["prompt_tokens"].mean())
     ev, _ = load_events(s)

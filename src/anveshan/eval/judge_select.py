@@ -137,7 +137,8 @@ def caption_windows_from_tables(wins: pl.DataFrame, evs: pl.DataFrame) -> dict[s
 
 
 def model_tags(s: Settings) -> list[str]:
-    return [s.captioning.qwen.tag, s.captioning.gemini.tag]
+    # Stage 3a labelled Stage 2's v1 captions, so it stays on them after the Qwen setup changes
+    return [s.captioning.qwen.stage2_tag, s.captioning.gemini.tag]
 
 
 def load_candidates(s: Settings) -> tuple[pl.DataFrame, dict[str, dict[str, list[dict]]], dict]:
