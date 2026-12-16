@@ -26,7 +26,7 @@ from anveshan.caption.consolidate import build_tables, ops_summary
 from anveshan.caption.prompt import load_prompt
 from anveshan.caption.runner import Job, run_jobs
 from anveshan.config import load_settings
-from anveshan.ingest.gate import select_windows
+from anveshan.ingest.gate import gate_input, select_windows
 from anveshan.ingest.runlog import (
     git_info,
     grid_tag,
@@ -80,7 +80,8 @@ def load_windows(s, entries, length, stride, gate_mode, limit):
     windows = pl.concat(frames)
     total = windows.height
     if gate_mode == "config":
-        windows = select_windows(windows, s.gate).filter("keep")
+        ready = gate_input(windows, s.gate, lambda v: base / v)
+        windows = select_windows(ready, s.gate).filter("keep").drop("track_activity", "trk_min_conf", strict=False)
     return windows, total, durations
 
 

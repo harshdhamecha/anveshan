@@ -250,11 +250,16 @@ def evaluate_sweep(s: Settings, sweep: Path, model: str, grid: tuple[float, floa
 def reproduction_check(s: Settings) -> pl.DataFrame:
     """Every Stage 1b setting (gate_v1, all grids x detectors) must give the same param_hash and kept-window
     count as the Stage 1b run: proves the new `track` mode changed nothing for the existing modes."""
+    from anveshan.config import GateSettings
     from anveshan.eval.gate_eval import grid_label, parse_grid
     from anveshan.eval.gate_sweep import param_hash
 
     tg, ge = s.eval.track_gate, s.eval.gate_eval
     ref = pl.read_csv(tg.reference_run / "settings.csv")
+    # the sweep's `default` setting is the `gate:` block: use the one the reference run had, so the check
+    # still holds after `gate:` changes (decision 0010 switched it to the track gate)
+    ref_gate = json.loads((tg.reference_run / "manifest.json").read_text())["config"]["gate"]
+    s = s.model_copy(update={"gate": GateSettings.model_validate(ref_gate)})
     vids = [e.video_id for e in load_videos(s, "dev")]
     rows = []
     for gtxt in ge.grids:

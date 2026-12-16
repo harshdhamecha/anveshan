@@ -16,6 +16,7 @@ import polars as pl
 
 from anveshan.config import GateMode, GateSettings, load_settings
 from anveshan.ingest.runlog import grid_tag, perception_root, start_run
+from anveshan.ingest.track_activity import with_track_activity
 from anveshan.ingest.videos import load_videos
 from anveshan.ingest.windows import windows_filename
 
@@ -59,6 +60,16 @@ def track_pass(gate: GateSettings) -> pl.Expr:
         cond = cond | (cls & (f("entry") | f("exit")) & (f("track_s") >= t.entry_min_track_s)
                        & (f("track_mean_conf") >= t.min_conf))
     return pl.col("track_activity").list.eval(cond).list.any().fill_null(False)
+
+
+def gate_input(windows: pl.DataFrame, gate: GateSettings, perception_dir_of) -> pl.DataFrame:
+    """The windows table ready for select_windows(..., gate). Mode `track` needs per-track signals,
+    which are not stored in the windows tables: they are computed in memory from the stored
+    detections and tracks (perception_dir_of(video_id) -> that video's perception folder) and
+    attached. Other modes get the table unchanged."""
+    if gate.mode != "track":
+        return windows
+    return with_track_activity(perception_dir_of, windows, gate.track.min_conf)
 
 
 def select_windows(windows: pl.DataFrame, gate: GateSettings) -> pl.DataFrame:
@@ -156,12 +167,20 @@ def main(argv=None) -> int:
         log.error("no %s for %s; run anveshan.ingest.windows first", windows_filename(W, S), missing)
         return 1
     windows = pl.concat(frames)
+    if gate.track is not None:  # also lets --all-modes include `track`
+        windows = with_track_activity(lambda v: base / v, windows, gate.track.min_conf)
 
     sel = select_windows(windows, gate)
     per_video = summary(sel)
-    log.info("gate: mode=%s heartbeat=%s motion=%s>%g detector=%s min_frames=%d min_conf=%g | W=%g S=%g",
-             gate.mode, gate.heartbeat, gate.motion.signal, gate.motion.threshold,
-             gate.detector.classes, gate.detector.min_frames, gate.detector.min_conf, W, S)
+    if gate.mode == "track":
+        t = gate.track
+        log.info("gate: mode=track heartbeat=%s classes=%s min_conf=%g min_obs=%d travel>=%s shape>=%s "
+                 "(size>=%gpx) entry/exit track>=%ss | W=%g S=%g", gate.heartbeat, t.classes, t.min_conf,
+                 t.min_obs, t.travel_min, t.shape_min, t.shape_min_size_px, t.entry_min_track_s, W, S)
+    else:
+        log.info("gate: mode=%s heartbeat=%s motion=%s>%g detector=%s min_frames=%d min_conf=%g | W=%g S=%g",
+                 gate.mode, gate.heartbeat, gate.motion.signal, gate.motion.threshold,
+                 gate.detector.classes, gate.detector.min_frames, gate.detector.min_conf, W, S)
     with pl.Config(tbl_rows=-1, tbl_cols=-1, tbl_width_chars=200):
         log.info("per video:\n%s", per_video)
         reasons = sel.filter("keep")["keep_reason"].value_counts().sort("keep_reason")
@@ -170,6 +189,8 @@ def main(argv=None) -> int:
         if args.all_modes:
             rows = []
             for mode in MODES:
+                if mode == "track" and gate.track is None:
+                    continue
                 for hb in ((False,) if mode == "none" else (False, True)):
                     gm = gate.model_copy(update={"mode": mode, "heartbeat": hb})
                     k = select_windows(windows, gm)["keep"]
