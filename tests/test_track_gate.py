@@ -141,3 +141,44 @@ def test_sweep_expands_track_blocks_with_object_relative_ids():
     assert gs.param_hash(g) != gs.param_hash(gs.resolve(specs[0], {}, GateSettings()))
     with pytest.raises(ValueError, match="mode track needs"):
         gs.expand_sweep({"blocks": [{"mode": "track", "classes": ["pva"]}]}, GateSettings())
+
+
+def test_config_gate_is_the_chosen_track_gate():
+    """Decision 0010: the `gate:` block is the evaluated gate trk_t0.25_s0.3_e1_o10_c0.3_pva_hb1."""
+    from anveshan.config import load_settings
+    from anveshan.eval.gate_impact import to_gate
+
+    s = load_settings()
+    entry = next(e for e in s.eval.gate_impact_track.shortlist if e.id == "trk_t0.25_s0.3_e1_o10_c0.3_pva_hb1")
+    chosen = to_gate(entry, s.gate)
+    assert s.gate.mode == chosen.mode == "track"
+    assert (s.gate.heartbeat, s.gate.heartbeat_s) == (chosen.heartbeat, chosen.heartbeat_s)
+    assert s.gate.track == chosen.track
+
+
+def test_gate_input_passes_other_modes_through():
+    from anveshan.ingest.gate import gate_input
+
+    w = pl.DataFrame({"video_id": ["v"], "window_idx": [0]})
+    g = GateSettings.model_validate({"mode": "motion_and_detector"})
+    assert gate_input(w, g, lambda v: (_ for _ in ()).throw(AssertionError("no file access"))) is w
+
+
+def test_gate_input_attaches_track_signals_for_the_captioning_path(tmp_path):
+    """A stored windows table (no track column) + gate_input gives the same keep decisions as the eval
+    path (video_track_signals + attach_track_activity): someone walks in window 1 only."""
+    from anveshan.ingest.gate import gate_input
+
+    t = [round(0.2 * i, 1) for i in range(100)]
+    x = lambda ti: 10.0 * (min(max(ti, 8.4), 11.6) - 8.4)  # walks 32 px between 8.4 s and 11.6 s, in window 1 only
+    rows = [{"t": ti, "track_id": 1, "class_name": "person", "conf": 0.9,
+             "x1": 100.0 + x(ti), "y1": 0.0, "x2": 120.0 + x(ti), "y2": 40.0} for ti in t]
+    _write_video(tmp_path, rows, t)
+    win = pl.DataFrame({"video_id": ["v"] * 3, "window_idx": [0, 1, 2], "start": [0.0, 6.0, 12.0],
+                        "end": [8.0, 14.0, 19.8], "is_heartbeat": [False] * 3, "obj_min_conf": [0.3] * 3},
+                       schema_overrides={"window_idx": pl.Int32})
+    gate = _gate(track={"travel_min": 0.25, "classes": ["person"]})
+    via_caption = select_windows(gate_input(win, gate, lambda v: tmp_path), gate)
+    via_eval = select_windows(attach_track_activity(win, video_track_signals(tmp_path, win, 0.3), 0.3), gate)
+    assert via_caption["keep"].to_list() == via_eval["keep"].to_list()
+    assert via_caption["keep"].to_list() == [False, True, False]

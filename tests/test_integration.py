@@ -92,12 +92,12 @@ def test_meta(outputs):
 
 def test_windows_and_gate(outputs):
     out, meta, settings = outputs
-    from anveshan.ingest.gate import select_windows
+    from anveshan.ingest.gate import gate_input, select_windows
     from anveshan.ingest.windows import windows_for_video
 
     w = windows_for_video(out, 8, 6, 2, settings.gate.heartbeat_s, settings.gate.detector.min_conf)
     # duration 19.97 s: [0,8] [6,14] [12,19.97]; [18,19.97] is 1.97 s < 2 s -> dropped
     assert w.height == 3
     assert w["n_frames"].sum() >= meta["n_frames_sampled"]
-    sel = select_windows(w, settings.gate)
+    sel = select_windows(gate_input(w, settings.gate, lambda v: out), settings.gate)
     assert sel.height == w.height and sel["keep"].dtype == pl.Boolean
