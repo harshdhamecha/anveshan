@@ -588,11 +588,12 @@ def cmd_report(s: Settings, args) -> int:
           f"{an_lost(lost3['gemini'], mm['gate'])} / {an_lost(lost3['qwen'], mm['gate'])} |")
     w("")
     w("**Up to about 50% skip, overall caption recall matches the motion gates at the same skip rate** (within 1–3 "
-      "points, inside judge noise); at 61% the track gate is 5 points below the motion gate at 59%. **But the track "
+      "points, inside judge noise); at 61% the track gate is 5 points below the motion gate at 59%. **The track "
       "gates lose anomaly-labelled events that the motion gates keep**: Stage 3c's motion gates lost none up to 50% "
       "skip; the track gates lose 1–2 (Gemini) at 25–35% skip, 4–7 at 48–49% and 9 at 61%. "
-      "The losses are in-place violence (pointing and firing a gun, hitting, pushing shelves over): the person's box "
-      "barely moves while their arms do, which pixel motion sees and box travel does not (Part E). On the other side, "
+      "The in-place losses (pointing and firing a gun, hitting, pushing shelves over) come from the strict thresholds "
+      "(travel 1.0 or shape 0.5); the lenient gates (travel 0.25, shape 0.3) keep them all and lose only events the "
+      "tracker missed (see *Correction: in-place events and the lenient gates*). On the other side, "
       "the track gates keep fewer quiet windows at the same coverage (e.g. 34% vs 44% for `default` at coverage 0.874), "
       "which is the cost advantage.\n")
 
@@ -659,6 +660,51 @@ def cmd_report(s: Settings, args) -> int:
           f"({', '.join(sorted(set(g['model'])))}).")
     w("")
 
+    # ---- correction: in-place events vs the lenient gates
+    from anveshan.eval.judge_select import overlapping_windows
+
+    w("## Correction: in-place events and the lenient gates\n")
+    w("An earlier draft of this report said the track gates are blind to in-place violence. That holds only for the "
+      "strict thresholds. The table gives, for each anomaly-labelled event lost *below thresholds* by some gate, the "
+      f"largest travel and shape of any person track (≥ {tg.min_obs} boxes at confidence ≥ {tg.min_conf}) in the "
+      "windows overlapping the event, and the gates that lose it.\n")
+    jrun = latest_run_in(s, "gate_impact_track", "judge")
+    EV = pl.read_parquet(jrun / "judge_results.parquet").unique("event_id").select("event_id", "video_id", "start", "end")
+    SIG = (pl.read_parquet(srun / "signals.parquet").with_columns(class_group(tg.class_groups))
+           .filter((pl.col("group") == "person") & (pl.col("n_obs") >= tg.min_obs)))
+    below = an.filter(pl.col("why_dropped") == "below thresholds")["event_id"].unique(maintain_order=True).to_list()
+    WIN = stage1_windows(s, EV.filter(pl.col("event_id").is_in(below))["video_id"].unique().to_list())
+    wins = {v: g.sort("window_idx").to_dicts() for (v,), g in WIN.group_by("video_id")}
+    short = lambda g: g.split("_o")[0] + "_" + g.split("_")[-1]
+    inplace: list[tuple[float, float]] = []
+    inplace_ids: list[tuple[str, float, float]] = []
+    w("| Event | Max person travel | Max person shape | Lost by |")
+    w("|---|---|---|---|")
+    for e in EV.filter(pl.col("event_id").is_in(below)).sort("event_id").iter_rows(named=True):
+        idx = [x["window_idx"] for x in overlapping_windows(wins[e["video_id"]], e["start"], e["end"],
+                                                            s.eval.caption_metrics.min_overlap_s)]
+        sg = SIG.filter((pl.col("video_id") == e["video_id"]) & pl.col("window_idx").is_in(idx))
+        if sg.height and sg["travel"].max() < 1.0:
+            inplace.append((sg["travel"].max(), sg["shape"].max()))
+            inplace_ids.append((e["event_id"], sg["travel"].max(), sg["shape"].max()))
+        gl = sorted({short(g) for g in an.filter(pl.col("event_id") == e["event_id"])["gate"]})
+        w(f"| {e['event_id']} | {_f(sg['travel'].max(), 2)} | {_f(sg['shape'].max(), 2)} | {', '.join(gl)} |")
+    len_ = [g for g in trk if ts[g]["travel_min"] == 0.25 and ts[g]["shape_min"] == 0.3]
+    lw = an.filter(pl.col("gate").is_in(len_))
+    lw_txt = ", ".join(f"{eid} ({'; '.join(sorted(set(g['why_dropped'])))})"
+                       for (eid,), g in lw.group_by("event_id", maintain_order=True))
+    crossed = [(t, h) for t, h in inplace if t >= 0.25 or h >= 0.3]
+    under = [eid for eid, t, h in inplace_ids if t < 0.25 and h < 0.3]
+    w(f"\nThe lenient gates ({', '.join(f'`{g}`' for g in len_)}) keep every one of these. Their anomaly-labelled "
+      f"losses are {lw_txt}: tracker failures, not thresholds. Of the {len(inplace)} in-place events (max person "
+      f"travel below 1 body size), {len(crossed)} cross travel 0.25 or shape 0.3: a gun drawn or a fight moves the box "
+      "a little and changes its shape as arms extend. The other "
+      f"{len(under)} ({', '.join(under)}) stay below both and are kept only by the **entry/exit rule**: someone "
+      "enters or leaves the scene in the same window, so the entry/exit part of the gate matters. **The margin is "
+      f"thin**: the crossing events sit at travel {min(t for t, _ in crossed):.2f}–{max(t for t, _ in crossed):.2f} "
+      f"and shape {min(h for _, h in crossed):.2f}–{max(h for _, h in crossed):.2f}, while still objects jitter up to "
+      "about 0.2 shape (Part A); this is one dev set.\n")
+
     # ---- coverage vs caption, gained, bootstrap
     w("## Coverage vs caption recall, gained events, bootstrap\n")
     w("| Gate | Coverage@0.5 | Gemini still described | Qwen still described | Gained (G / Q) | Gemini gated − dense [95% CI] | "
@@ -687,10 +733,9 @@ def cmd_report(s: Settings, args) -> int:
     w("- **Judge** agreement 72.5% (Stage 3a); differences of 1–2 events between gates are within judge noise. "
       "41 anomaly-labelled events, 8 normal videos.\n")
     w("## Notes for later\n")
-    w("- **In-place actions are the track gate's blind spot.** Options to test: a lower travel threshold for people "
-      "only; a per-track signal of motion *inside the box* (pixel change within the person's box, normalised by box "
-      "area: still object-relative, and blind to background noise); or keeping the heartbeat on, which already "
-      "rescues some of these.")
+    w("- **Thin margin for in-place actions.** If long real footage pushes still-object jitter into the 0.25–0.5 "
+      "range, options are a person-interaction signal (two people close, from existing tracks), a per-track motion "
+      "signal *inside the box*, or pose keypoints; in that order, because only the first needs no pixels or new model.")
     w("- **Long real footage, including night**, to measure the real quiet keep rate of each gate (where the cost is) "
       "and the noise robustness the track gate is meant to bring.")
     w("- **Untracked detections** (9%): a track gate could also count untracked boxes as presence-only evidence.")
