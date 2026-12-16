@@ -324,8 +324,20 @@ def make_jobs(s: Settings, e: dict, st: dict, vids: list[str], client, force_cli
             ki = experiment_key_inputs(m, client.model_id, prompt.version, prompt.sha256, st, req, pb,
                                        qt.upscale_interpolation)
             jobs.append(Job(en.video_id, w.window_idx, w.start, w.end, clip_of[w.window_idx], m, system, user, ki,
-                            cache_path(s.paths.captions, tag, grid, en.video_id, w.window_idx)))
+                            cache_path(tuning_cache_root(s), tag, grid, "dev", en.video_id, w.window_idx)))
     return jobs
+
+
+def tuning_cache_root(s: Settings) -> Path:
+    """Parent of every tuning cache, kept apart from the chosen models' folders in paths.captions."""
+    return s.paths.captions / s.eval.qwen_tuning.cache_dir
+
+
+def cache_folder(s: Settings, e: dict, st: dict) -> str:
+    """The experiment's caption cache, relative to paths.captions."""
+    if e["source"] == "stage2":  # read in place from the chosen model's folder
+        return s.captioning.qwen.stage2_tag if e["model"] == "qwen" else s.captioning.gemini.tag
+    return f"{s.eval.qwen_tuning.cache_dir}/{cache_tag(s, e, st)}"
 
 
 def cache_tag(s: Settings, e: dict, st: dict) -> str:
@@ -405,11 +417,12 @@ async def caption(s: Settings, e: dict, st: dict, vids: list[str], out: Path) ->
 
 
 def stage2_source(s: Settings, e: dict) -> Path:
+    from anveshan.caption.cache import tables_dir
     from anveshan.ingest.runlog import grid_tag
 
     cfg = s.captioning
     tag = cfg.qwen.stage2_tag if e["model"] == "qwen" else cfg.gemini.tag
-    return s.paths.captions / tag / grid_tag(cfg.grid.length_s, cfg.grid.stride_s)
+    return tables_dir(s.paths.captions, tag, grid_tag(cfg.grid.length_s, cfg.grid.stride_s), "dev")  # tuning is dev-only
 
 
 def caption_tables(s: Settings, e: dict, out: Path, vids: list[str]) -> tuple[pl.DataFrame, pl.DataFrame]:
@@ -428,7 +441,8 @@ def stage2_tables(s: Settings, e: dict, vids: list[str], out: Path) -> dict:
     tag = cfg.qwen.stage2_tag if e["model"] == "qwen" else cfg.gemini.tag
     d = stage2_source(s, e)
     wins, _ = caption_tables(s, e, out, vids)
-    records = [json.loads((d / r["video_id"] / f"{r['window_idx']:04d}.json").read_text()) for r in wins.iter_rows(named=True)]
+    records = [json.loads((d / r["video_id"] / f"{r['window_idx']:04d}.json").read_text())  # d: the split folder
+               for r in wins.iter_rows(named=True)]
     run = stage2_run_dir(s, tag)
     ops = pl.read_csv(run / "ops_summary.csv").row(0, named=True)
     man = json.loads((run / "manifest.json").read_text())
@@ -566,11 +580,9 @@ def estimate(s: Settings, e: dict, st: dict, vids: list[str], out: Path) -> dict
     """Before a run: windows, visual tokens, prompt tokens vs max model length, GPU time, judge calls."""
     from anveshan.caption.prompt import load_prompt
     from anveshan.eval.caption_metrics import load_events, stage2_run_dir
-    from anveshan.ingest.runlog import grid_tag
 
     cfg, qt = s.captioning, s.eval.qwen_tuning
-    gt = grid_tag(cfg.grid.length_s, cfg.grid.stride_s)
-    s2 = pl.read_parquet(s.paths.captions / cfg.qwen.stage2_tag / gt / "windows.parquet")
+    s2 = pl.read_parquet(stage2_source(s, {"model": "qwen"}) / "windows.parquet")
     n_win = s2.filter(pl.col("video_id").is_in(vids)).height
     frames = round(cfg.grid.length_s * st["sample_fps"])
     w, h = 320 * st["scale"], 240 * st["scale"]
@@ -817,6 +829,14 @@ def _f(x, d=3) -> str:
     return "n/a" if x is None or (isinstance(x, float) and math.isnan(x)) else f"{x:.{d}f}"
 
 
+def settings_text(st: dict) -> str:
+    """Every setting of an experiment on one line, e.g. `prompt v2, 2 fps, 2x, max_events 5, ...`."""
+    sampling = ", ".join(f"{k} {v}" for k, v in sorted(st["sampling"].items())) or "model defaults"
+    return (f"prompt v{st['prompt_version']}, {st['sample_fps']:g} fps, {st['scale']:g}x, "
+            f"max_events {st['max_events']}, max_tokens {st['max_tokens']}, seed {st['run_seed']}, "
+            f"sampling: {sampling}")
+
+
 def cmd_table(s: Settings, args) -> int:
     """One row per experiment (incl. skipped ones), in config order."""
     rows = []
@@ -837,8 +857,14 @@ def cmd_table(s: Settings, args) -> int:
         b = c["bootstrap"]["caption_recall"] if c else None
         k = c.get("keep") if c else None
         gpu = man["captioning"].get("gpu_s_per_footage_hour")
+        st = man["settings"]
+        recorded = man["captioning"].get("cache_tag")
+        folder = cache_folder(s, e, st)
+        if recorded and folder.rsplit("/", 1)[-1] != recorded:
+            log.warning("%s: cache folder %s != recorded cache_tag %s", e["name"], folder, recorded)
         rows.append({
             "name": e["name"], "model": e["model"], "videos": e["videos"],
+            "settings": settings_text(st), "cache": f"`{folder}`",
             "change": json.dumps(e.get("change")) if e.get("change") else "—", "vs": e.get("compare_to") or "—",
             "recall": f"{_f(m['caption_recall'])} ({m['described']}/{m['events']})",
             "d_recall": f"{b['diff']:+.3f} [{b['ci_low']:+.3f}, {b['ci_high']:+.3f}]" if b else "—",
@@ -852,7 +878,8 @@ def cmd_table(s: Settings, args) -> int:
             "win_loss": f"+{c['win_loss']['a_only']} / -{c['win_loss']['b_only']}" if c else "—",
             "verdict": (("kept" if k["keep"] else "rejected") + f" ({k['decided_by']})") if k else "—",
         })
-    cols = [("name", "Experiment"), ("change", "What changed"), ("vs", "Compared with"), ("recall", "Caption recall"),
+    cols = [("name", "Experiment"), ("change", "What changed"), ("settings", "Full settings"),
+            ("cache", "Cache folder (under paths.captions)"), ("vs", "Compared with"), ("recall", "Caption recall"),
             ("d_recall", "Δ recall vs incumbent [95% CI]"), ("epw", "Events/window"),
             ("halluc", "Hallucination flagged/quiet (%)"), ("anom_recall", "Anomaly-event recall"),
             ("normal_fa", "Normal FA s/h"), ("validity", "Validity / retries / cap+loop attempts"),

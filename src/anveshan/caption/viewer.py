@@ -91,7 +91,7 @@ def slim(rec: dict | None) -> dict | None:
     }
 
 
-def collect(s, entries, grids, models, out_dir: Path, force: bool) -> dict:
+def collect(s, split: str, entries, grids, models, out_dir: Path, force: bool) -> dict:
     cfg = s.captioning
     base = perception_root(s, cfg.windows_from)
     uca_path = s.eval.gate_eval.annotations.dev if s.eval.gate_eval else None
@@ -119,7 +119,7 @@ def collect(s, entries, grids, models, out_dir: Path, force: bool) -> dict:
             captions = {}
             for tag in models:
                 for w in ws:
-                    cp = cache_path(s.paths.captions, tag, gt, e.video_id, w.window_idx)
+                    cp = cache_path(s.paths.captions, tag, gt, split, e.video_id, w.window_idx)
                     if cp.exists():
                         captions[(tag, w.window_idx)] = json.loads(cp.read_text())
             if not captions:
@@ -153,7 +153,7 @@ def main(argv=None) -> int:
     out_dir = s.paths.runs / "captioning" / "viewer"
     out_dir.mkdir(parents=True, exist_ok=True)
     models = [s.captioning.qwen.tag, s.captioning.gemini.tag]
-    data = collect(s, load_videos(s, args.split, args.videos), args.grids, models, out_dir, args.force)
+    data = collect(s, args.split, load_videos(s, args.split, args.videos), args.grids, models, out_dir, args.force)
     if not data["videos"]:
         log.error("no cached captions found for %s", args.grids)
         return 1

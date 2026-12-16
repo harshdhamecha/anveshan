@@ -14,6 +14,7 @@ from anveshan.eval.qwen_tuning import (
     playback_fps,
     resolve_settings,
     round_winner,
+    settings_text,
     stage2_settings,
     thresholds,
     video_tokens,
@@ -143,3 +144,22 @@ def test_round_winner():
     assert round_winner("inc", d, {"x": 0.45, "y": 0.47, "z": 0.60}) == "y"
     assert round_winner("inc", {"z": {"keep": False}}, {"z": 0.9}) == "inc"
     assert round_winner("inc", {}, {}) == "inc"
+
+
+def test_settings_text_lists_every_setting():
+    s = load_settings()
+    st = {**stage2_settings(s), "scale": 2.0, "prompt_version": 2, "sampling": {"temperature": 0.3}}
+    text = settings_text(st)
+    for part in ("prompt v2", "2x", "max_events", "max_tokens", "seed", "temperature 0.3"):
+        assert part in text
+    assert "model defaults" in settings_text(stage2_settings(s))
+
+
+def test_tuning_cache_is_kept_apart_from_chosen_models():
+    from anveshan.eval.qwen_tuning import cache_folder
+
+    s = load_settings()
+    st = stage2_settings(s)
+    tuned = cache_folder(s, {"model": "qwen", "source": "caption"}, st)
+    assert tuned.startswith(s.eval.qwen_tuning.cache_dir + "/") and "__tune_" in tuned
+    assert cache_folder(s, {"model": "qwen", "source": "stage2"}, st) == s.captioning.qwen.stage2_tag

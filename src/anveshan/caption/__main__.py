@@ -19,10 +19,10 @@ import time
 
 import polars as pl
 
-from anveshan.caption.cache import cache_path, key_inputs
+from anveshan.caption.cache import cache_path, key_inputs, tables_dir
 from anveshan.caption.clients import GeminiClient, ModelUnavailable, make_client
 from anveshan.caption.clips import Window, build_model_clips, model_clip_paths
-from anveshan.caption.consolidate import build_tables, ops_summary
+from anveshan.caption.consolidate import build_tables, merge_split_table, ops_summary
 from anveshan.caption.prompt import load_prompt
 from anveshan.caption.runner import Job, run_jobs
 from anveshan.config import load_settings
@@ -153,7 +153,7 @@ async def main_async(args) -> int:
             ki = key_inputs(m, client.model_id, prompt.version, prompt.sha256, cfg.max_events, req)
             jobs.append(Job(e.video_id, w.window_idx, w.start, w.end,
                             model_clip_paths(s.paths.clips, grid, cfg.fps, w, scale)[0], m, system, user, ki,
-                            cache_path(s.paths.captions, client.tag, grid, e.video_id, w.window_idx)))
+                            cache_path(s.paths.captions, client.tag, grid, args.split, e.video_id, w.window_idx)))
     log.info("model-input clips ready: %d (%.1fs)", len(jobs), time.monotonic() - t0)
 
     if isinstance(client, GeminiClient):
@@ -199,11 +199,19 @@ async def main_async(args) -> int:
     records = [r for r, _ in results]
 
     events, wins = build_tables(records)
-    out = s.paths.captions / client.tag / grid
+    out = tables_dir(s.paths.captions, client.tag, grid, args.split)
     out.mkdir(parents=True, exist_ok=True)
-    for name, df in (("events", events), ("windows", wins)):
-        write_parquet_atomic(df, out / f"{name}.parquet")
-        write_parquet_atomic(df, run_dir / f"{name}.parquet")
+    ran = [e.video_id for e in entries]
+    for name, df, keys in (("events", events, ["video_id", "window_idx", "event_idx"]),
+                           ("windows", wins, ["video_id", "window_idx"])):
+        p = out / f"{name}.parquet"
+        old = pl.read_parquet(p) if p.exists() else None
+        merged = merge_split_table(old, df, ran, keys)
+        write_parquet_atomic(merged, p)  # the split's table: other videos' rows kept
+        write_parquet_atomic(df, run_dir / f"{name}.parquet")  # this run's rows only
+        if name == "windows":
+            kept = 0 if old is None else old.filter(~pl.col("video_id").is_in(ran))["video_id"].n_unique()
+            log.info("%s: %d videos from this run, %d kept from earlier runs", p, len(ran), kept)
     called = {(r["video_id"], r["window_idx"]) for r, hit in results if not hit}
     footage = covered_seconds([(j.video_id, j.start, j.end) for j in jobs])
     called_footage = covered_seconds([(j.video_id, j.start, j.end) for j in jobs

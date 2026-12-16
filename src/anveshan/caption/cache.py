@@ -1,4 +1,10 @@
-"""Per-window caption cache: data/captions/<model_tag>/<grid>/<video_id>/<window_idx>.json.
+"""Per-window caption cache and consolidated tables, one folder per split:
+
+    data/captions/<model_tag>/<grid>/<split>/events.parquet, windows.parquet   (tables_dir)
+    data/captions/<model_tag>/<grid>/<split>/<video_id>/<window_idx>.json      (cache_path)
+
+so dev and test never share a file. Tuning experiments use the same layout under their own root
+(eval.qwen_tuning.cache_dir), keeping the chosen models' folders separate from them.
 
 A file is a hit only if its stored key equals the key of the current request. The key hashes
 everything that can change the output (video bytes, window, model, prompt, schema, frames,
@@ -40,8 +46,13 @@ def cache_key(inputs: dict) -> str:
     return hashlib.sha256(json.dumps(inputs, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def cache_path(root: Path, tag: str, grid: str, video_id: str, window_idx: int) -> Path:
-    return root / tag / grid / video_id / f"{window_idx:04d}.json"
+def tables_dir(root: Path, tag: str, grid: str, split: str) -> Path:
+    """One split's folder: its consolidated tables, and its videos' cache folders."""
+    return root / tag / grid / split
+
+
+def cache_path(root: Path, tag: str, grid: str, split: str, video_id: str, window_idx: int) -> Path:
+    return tables_dir(root, tag, grid, split) / video_id / f"{window_idx:04d}.json"
 
 
 def load_hit(path: Path, key: str) -> dict | None:

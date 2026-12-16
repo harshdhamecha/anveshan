@@ -3,6 +3,7 @@
 events.parquet: one row per event, with the whole-window interval and the phase interval (a third
 of the window): the retrieval eval will later compare the two. windows.parquet: one row per
 window incl. zero-event and failed ones, so "no events" is distinguishable from "failed".
+Both are one table per split; a run over some videos replaces only those videos' rows (merge_split_table).
 """
 
 import difflib
@@ -114,3 +115,12 @@ def ops_summary(events: pl.DataFrame, windows: pl.DataFrame, *, model_tag: str, 
         row["cost_usd"] = round(cost, 4)
         row["cost_usd_per_footage_hour"] = round(cost / (footage_s / 3600), 3) if footage_s else None
     return row
+
+
+def merge_split_table(old: pl.DataFrame | None, new: pl.DataFrame, video_ids, keys: list[str]) -> pl.DataFrame:
+    """The split table after a run over `video_ids`: their old rows are replaced by `new` (also when
+    `new` has no rows for one of them), every other video's rows are kept. Sorted by `keys`."""
+    if old is None:
+        return new.sort(keys)
+    kept = old.filter(~pl.col("video_id").is_in(list(video_ids)))
+    return pl.concat([kept, new], how="vertical").sort(keys)

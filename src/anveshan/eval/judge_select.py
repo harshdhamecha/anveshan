@@ -30,6 +30,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from anveshan.caption.cache import tables_dir
 from anveshan.config import ROOT, Settings, load_settings
 from anveshan.eval.judge import (
     JudgeItem,
@@ -114,9 +115,9 @@ def load_sentence_labels(path: Path) -> dict[tuple[str, int], str]:
     return {(r["video_id"], r["event_idx"]): r["label"] for r in df.iter_rows(named=True)}
 
 
-def load_caption_windows(s: Settings, tag: str, grid: str) -> dict[str, list[dict]]:
-    """{video_id: [window dict with its caption events]} for one captioning model."""
-    d = s.paths.captions / tag / grid
+def load_caption_windows(s: Settings, tag: str, grid: str, split: str) -> dict[str, list[dict]]:
+    """{video_id: [window dict with its caption events]} for one captioning model and split."""
+    d = tables_dir(s.paths.captions, tag, grid, split)
     return caption_windows_from_tables(pl.read_parquet(d / "windows.parquet"), pl.read_parquet(d / "events.parquet"))
 
 
@@ -154,7 +155,7 @@ def load_candidates(s: Settings) -> tuple[pl.DataFrame, dict[str, dict[str, list
     events, checks = build_events(load_uca(js.annotations), cats, durations, list(cats),
                                   gate.duration_mismatch_s if gate else 1.0, [js.short_s])
     labels = load_sentence_labels(js.sentence_labels)
-    caps = {tag: load_caption_windows(s, tag, gt) for tag in model_tags(s)}
+    caps = {tag: load_caption_windows(s, tag, gt, "dev") for tag in model_tags(s)}
     rows = []
     for e in events.iter_rows(named=True):
         crime_video = e["category"] != NORMAL

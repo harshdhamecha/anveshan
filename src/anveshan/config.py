@@ -554,6 +554,7 @@ class QwenTuningSettings(BaseModel):
     n_tuning: int = Field(ge=1)
     min_normal_tuning: int = Field(ge=0)
     experiments_dir: Path
+    cache_dir: str  # folder under paths.captions holding every tuning cache (apart from the chosen models)
     keep_rule: QwenTuningKeepRule
     upscale_interpolation: Literal["cubic", "linear", "nearest"] = "cubic"
     qwen_video_tokens: QwenVideoTokens

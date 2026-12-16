@@ -30,6 +30,7 @@ from pathlib import Path
 import polars as pl
 import yaml
 
+from anveshan.caption.cache import tables_dir
 from anveshan.config import ROOT, GateImpactGate, GateSettings, Settings, load_settings
 from anveshan.eval.anomaly_labels import labels_path
 from anveshan.eval.caption_metrics import (
@@ -913,7 +914,7 @@ def cmd_metrics(s: Settings, args) -> int:
     W, S = (float(z) for z in c.grid.split("/"))
     gt = grid_tag(W, S)
     st1_files = [perception_root(s, s.captioning.windows_from) / v / f"windows_{gt}.parquet" for v in vids]
-    files = [labels_path(c), *[s.paths.captions / tag / gt / f for tag in model_tags(s).values()
+    files = [labels_path(c), *[tables_dir(s.paths.captions, tag, gt, c.split) / f for tag in model_tags(s).values()
                                for f in ("windows.parquet", "events.parquet")],
              gi.caption_judge_run / "judge_results.parquet", gi.caption_metrics_run / "flagged_windows.csv",
              jrun / "judge_results.parquet", gi.gate_eval_run / "settings.csv", *st1_files]

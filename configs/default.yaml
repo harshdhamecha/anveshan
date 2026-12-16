@@ -12,7 +12,7 @@ paths:
   runs: runs                      # run logs and outputs: <command>/<timestamp>_<git hash>[_<model>][_W<W>_S<S>]/
   models: data/models             # local model weights (e.g. YOLO .pt files)
   clips: data/clips               # stage-2 clips: model/<grid>/fps<f>/<video>/<idx>.mp4 and preview/<grid>/<video>/<idx>.mp4
-  captions: data/captions         # stage-2 caption cache: <model_tag>/<grid>/<video_id>/<idx>.json + consolidated parquet
+  captions: data/captions         # stage-2 captions: <model_tag>/<grid>/<split>/{events,windows}.parquet + <video_id>/<idx>.json
   judge: data/judge               # judge result cache: cache/<model_id>/<key>.json
 
 vllm:
@@ -322,6 +322,7 @@ eval:
     n_tuning: 12                  # tuning videos; the other dev videos are the check set
     min_normal_tuning: 3          # normal videos in the tuning set
     experiments_dir: configs/experiments/qwen_tune   # one <experiment>.yaml per run
+    cache_dir: tuning             # tuning caption caches: <paths.captions>/<cache_dir>/<model_tag>__tune_<hash>/<grid>/dev/
     keep_rule:                    # a change replaces the incumbent only if both hold (vs the incumbent, tuning videos)
       min_recall_gain: 0.03       # caption recall must rise by >= max(this, noise_multiplier x Round 0 recall noise)
       noise_multiplier: 2.0

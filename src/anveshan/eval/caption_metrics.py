@@ -30,6 +30,7 @@ from pathlib import Path
 
 import polars as pl
 
+from anveshan.caption.cache import tables_dir
 from anveshan.config import ROOT, Settings, load_settings
 from anveshan.eval.anomaly_labels import labels_path
 from anveshan.eval.judge import (
@@ -86,8 +87,9 @@ def load_events(s: Settings) -> tuple[pl.DataFrame, dict]:
 
 
 def load_captions(s: Settings) -> dict[str, dict[str, list[dict]]]:
-    W, S = (float(x) for x in s.eval.caption_metrics.grid.split("/"))
-    return {m: load_caption_windows(s, tag, grid_tag(W, S)) for m, tag in model_tags(s).items()}
+    c = s.eval.caption_metrics
+    W, S = (float(x) for x in c.grid.split("/"))
+    return {m: load_caption_windows(s, tag, grid_tag(W, S), c.split) for m, tag in model_tags(s).items()}
 
 
 # ---------------------------------------------------------------- items
@@ -238,11 +240,11 @@ def stage2_checks(s: Settings) -> dict:
                                                                                       "start", "end") for v in vids])
     out = {}
     for m, tag in model_tags(s).items():
-        d = s.paths.captions / tag / gt
+        tb = tables_dir(s.paths.captions, tag, gt, c.split)  # tables + per-window cache records
         run = stage2_run_dir(s, tag)
         man = json.loads((run / "manifest.json").read_text())
-        wins = pl.read_parquet(d / "windows.parquet")
-        evs = pl.read_parquet(d / "events.parquet")
+        wins = pl.read_parquet(tb / "windows.parquet")
+        evs = pl.read_parquet(tb / "events.parquet")
         same_as_run = wins.equals(pl.read_parquet(run / "windows.parquet")) and evs.equals(
             pl.read_parquet(run / "events.parquet"))
         keys = wins.select("video_id", "window_idx", "start", "end")
@@ -258,7 +260,7 @@ def stage2_checks(s: Settings) -> dict:
         recs, bad_rec, settings_diff = {}, 0, 0
         run_start = run.name.split("_")[0]  # YYYYmmdd-HHMMSS
         run_start_iso = f"{run_start[:4]}-{run_start[4:6]}-{run_start[6:8]}T{run_start[9:11]}:{run_start[11:13]}:{run_start[13:15]}"
-        for f in (d).glob("*/*.json"):
+        for f in (f for v in vids for f in (tb / v).glob("*.json")):
             r = json.loads(f.read_text())
             k = (r["video_id"], r["window_idx"])
             recs.setdefault(k, []).append(r)
@@ -294,7 +296,7 @@ def stage2_checks(s: Settings) -> dict:
 
     # Gemini thinking tokens. The client stores output_tokens = usage.candidates_token_count and
     # thinking_tokens = usage.thoughts_token_count (caption/clients.py); Google bills both at the output price.
-    g = pl.read_parquet(s.paths.captions / s.captioning.gemini.tag / gt / "windows.parquet")
+    g = pl.read_parquet(tables_dir(s.paths.captions, s.captioning.gemini.tag, gt, c.split) / "windows.parquet")
     gman = out["gemini"]["manifest"]
     pin, pout = gman["captioning"]["gemini"]["price_input_per_mtok"], gman["captioning"]["gemini"]["price_output_per_mtok"]
     recomputed = (g["prompt_tokens"].sum() * pin + (g["output_tokens"].sum() + g["thinking_tokens"].sum()) * pout) / 1e6
@@ -393,11 +395,11 @@ def load_windows(s: Settings) -> dict[str, pl.DataFrame]:
     st1 = stage1_motion(s, vids)
     out = {}
     for m, tag in model_tags(s).items():
-        d = s.paths.captions / tag / gt
+        tb = tables_dir(s.paths.captions, tag, gt, c.split)
         created = [{"video_id": r["video_id"], "window_idx": r["window_idx"], "created": r["created"]}
-                   for r in (json.loads(f.read_text()) for f in d.glob("*/*.json"))]
+                   for r in (json.loads(f.read_text()) for v in vids for f in (tb / v).glob("*.json"))]
         start = run_start_iso(stage2_run_dir(s, tag))
-        w = (pl.read_parquet(d / "windows.parquet").join(st1, on=["video_id", "window_idx"], how="left")
+        w = (pl.read_parquet(tb / "windows.parquet").join(st1, on=["video_id", "window_idx"], how="left")
              .join(pl.DataFrame(created).with_columns(pl.col("window_idx").cast(pl.Int32)),
                    on=["video_id", "window_idx"], how="left")
              .with_columns((pl.col("created") >= start).alias("called_this_run")))
@@ -443,7 +445,8 @@ def group_events(ev: pl.DataFrame) -> dict[tuple[str, int], list[dict]]:
 def window_events(s: Settings) -> dict[str, dict[tuple[str, int], list[dict]]]:
     c = s.eval.caption_metrics
     W, S = (float(x) for x in c.grid.split("/"))
-    return {m: group_events(pl.read_parquet(s.paths.captions / tag / grid_tag(W, S) / "events.parquet"))
+    gt = grid_tag(W, S)
+    return {m: group_events(pl.read_parquet(tables_dir(s.paths.captions, tag, gt, c.split) / "events.parquet"))
             for m, tag in model_tags(s).items()}
 
 
@@ -1002,7 +1005,7 @@ def cmd_report(s: Settings, args) -> int:
     man = json.loads((run / "manifest.json").read_text())
     W, S = (float(x) for x in c.grid.split("/"))
     files = [c.annotations, labels_path(c), ROOT / "eval" / "videos_v1.json", ans_path,
-             *[s.paths.captions / tag / grid_tag(W, S) / f for tag in model_tags(s).values()
+             *[tables_dir(s.paths.captions, tag, grid_tag(W, S), c.split) / f for tag in model_tags(s).values()
                for f in ("windows.parquet", "events.parquet")]]
     man["input_sha256"] = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
     man["config_sha256"] = hashlib.sha256((ROOT / "configs" / "default.yaml").read_bytes()).hexdigest()

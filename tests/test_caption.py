@@ -12,7 +12,7 @@ import polars as pl
 import pytest
 
 from anveshan.caption import runner
-from anveshan.caption.cache import cache_key, cache_path, key_inputs
+from anveshan.caption.cache import cache_key, cache_path, key_inputs, tables_dir
 from anveshan.caption.clients import RawResponse
 from anveshan.caption.clips import Window, build_model_clips, model_clip_paths
 from anveshan.caption.consolidate import build_tables, duplicate_flags, ops_summary
@@ -147,7 +147,7 @@ def _job(tmp_path: Path, idx=0) -> runner.Job:
     meta = _meta()
     return runner.Job("vid", idx, 0.0, 8.0, clip, meta, "sys", "user",
                       key_inputs(meta, "fake-model", 1, "p", 5, {"fake": True}),
-                      cache_path(tmp_path / "captions", "fake", "W8_S6", "vid", idx))
+                      cache_path(tmp_path / "captions", "fake", "W8_S6", "dev", "vid", idx))
 
 
 def _run(client, jobs, force=False):
@@ -225,6 +225,43 @@ def _rec(idx, status, text=None, start=None):
             "valid_first_try": status == "ok", "retries": 0 if status == "ok" else 1,
             "error": None if status == "ok" else "invalid", "prompt_tokens": 100, "output_tokens": 30,
             "thinking_tokens": None, "latency_s": 1.0, "frames_sent": 16}
+
+
+def test_split_folder_holds_tables_and_cache(tmp_path):
+    dev, test = (tables_dir(tmp_path, "tag", "W8_S6", sp) for sp in ("dev", "test"))
+    assert dev != test and dev.parent == test.parent == tmp_path / "tag" / "W8_S6"
+    assert cache_path(tmp_path, "tag", "W8_S6", "dev", "vid", 3) == dev / "vid" / "0003.json"
+    assert cache_path(tmp_path, "tag", "W8_S6", "test", "vid", 3).parent.parent == test
+
+
+def test_partial_run_replaces_only_its_videos_rows():
+    from anveshan.caption.consolidate import merge_split_table
+
+    two = json.dumps({"scene": "s", "events": [json.loads(VALID)["events"][0]] * 2})
+    old_ev, old_w = build_tables([_rec(0, "ok", VALID) | {"video_id": "a"}, _rec(0, "ok", two) | {"video_id": "b"},
+                                  _rec(1, "ok", VALID) | {"video_id": "b"}])
+    new_ev, new_w = build_tables([_rec(0, "ok", EMPTY) | {"video_id": "b"}])  # rerun of b, now one empty window
+    w = merge_split_table(old_w, new_w, ["b"], ["video_id", "window_idx"])
+    ev = merge_split_table(old_ev, new_ev, ["b"], ["video_id", "window_idx", "event_idx"])
+    assert w.select("video_id", "window_idx").rows() == [("a", 0), ("b", 0)]  # b's stale window 1 is gone
+    assert ev["video_id"].to_list() == ["a"]  # b's old events are gone; a's are untouched
+    assert merge_split_table(None, new_w, ["b"], ["video_id", "window_idx"]).equals(new_w)
+
+
+def test_test_split_tables_never_replace_dev_tables(tmp_path):
+    from anveshan.eval.judge_select import load_caption_windows
+
+    s = load_settings()
+    s = s.model_copy(update={"paths": s.paths.model_copy(update={"captions": tmp_path})})
+    for split, vid in (("dev", "dev_vid"), ("test", "test_vid")):
+        rec = _rec(0, "ok", VALID) | {"video_id": vid}
+        events, wins = build_tables([rec])
+        out = tables_dir(tmp_path, "tag", "W8_S6", split)
+        out.mkdir(parents=True)
+        events.write_parquet(out / "events.parquet")
+        wins.write_parquet(out / "windows.parquet")
+    assert list(load_caption_windows(s, "tag", "W8_S6", "dev")) == ["dev_vid"]
+    assert list(load_caption_windows(s, "tag", "W8_S6", "test")) == ["test_vid"]
 
 
 def test_consolidation_tables():
@@ -319,11 +356,11 @@ def test_viewer_builds_from_fixture(tmp_path, monkeypatch):
         r = _rec(idx, "ok", VALID, start=wdf["start"][idx])
         r["video_id"], r["end"], r["attempts"] = vid, wdf["end"][idx], []
         for t in tags:
-            p = cache_path(paths.captions, t, "W8_S6", vid, idx)
+            p = cache_path(paths.captions, t, "W8_S6", "dev", vid, idx)
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps(r))
     entry = type("E", (), {"video_id": vid, "category": meta["category"], "path": src})()
-    data = viewer.collect(s, [entry], ["8/6"], tags, tmp_path / "out", force=False)
+    data = viewer.collect(s, "dev", [entry], ["8/6"], tags, tmp_path / "out", force=False)
     assert len(data["videos"]) == 1 and len(data["videos"][0]["grids"]["8/6"]) == 2
     html = viewer.TEMPLATE.replace("/*DATA*/null", json.dumps(data))
     assert "const DATA = {" in html and html.count('"idx":') == 2
