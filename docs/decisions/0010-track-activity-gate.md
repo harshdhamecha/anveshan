@@ -1,9 +1,11 @@
 # 0010: Window gate: track-activity gate `trk_t0.25_s0.3_e1_o10_c0.3_pva_hb1`
 
 - **Date:** 2026-12-16
-- **Status:** Accepted as the gate choice. Not yet applied: the `gate:` block of
-  `configs/default.yaml` still holds the Stage 1b motion gate (`default`), and switching it is the
-  user's edit.
+- **Status:** Accepted and applied (2026-12-16): `gate.mode: track` in `configs/default.yaml`.
+  `caption --gate config` and `ingest.gate` compute the track signals in memory (`ingest.gate.gate_input`);
+  on dev they keep the same 504 of 675 windows as the Stage 1c evaluation. The `motion` and `detector`
+  sections stay: Stage 3b's quiet-window definition and the windows tables use them. The Stage 1b
+  reproduction check now takes the reference run's own `gate:` block (232/232 still match).
 - **Spec:** `docs/prompts/stage1c-track-gate-prompt.md`. Full results:
   `runs/gate_impact_track/20261215-130058_55d751a_metrics/summary.md`. Explainer:
   `docs/concepts/track-gate-signals.md`.

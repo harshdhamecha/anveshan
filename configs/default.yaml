@@ -71,13 +71,22 @@ windows:                          # derived from stored per-frame tables; changi
   min_window_s: 2.0               # drop a shorter final window, unless it is the only one
 
 gate:                             # which windows go to the vision model; a pure function of the windows table
-  mode: motion_and_detector       # none | motion | detector | motion_and_detector
+  mode: track                     # none | motion | detector | motion_and_detector | track (decision 0010)
   heartbeat: true                 # also keep one window every heartbeat_s (all modes except none)
-  heartbeat_s: 30.0
-  motion:
+  heartbeat_s: 30.0               # also used to build the windows tables (is_heartbeat column)
+  track:                          # trk_t0.25_s0.3_e1_o10_c0.3_pva_hb1; signals: docs/concepts/track-gate-signals.md
+    classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse]
+    min_conf: 0.3                 # boxes used for the signals (and an entry/exit track's mean conf)
+    min_obs: 10                   # strong boxes a track needs in the window for travel / shape (2 s at 5 fps)
+    travel_min: 0.25              # body sizes: p90 distance of the box centre from its median, / sqrt(w x h)
+    shape_min: 0.3                # (p90 - p10) / median of box width or height, the larger
+    shape_min_size_px: 0          # no minimum box size for shape (still-object jitter doesn't shrink with size)
+    entry_min_track_s: 1.0        # an entry / exit counts if the track lasts >= this (filters 1-frame flicker)
+  # NOT used by mode `track`; kept because other code reads them:
+  motion:                         # Stage 1b motion gate; Stage 3b's hallucination metric defines "quiet" with it
     signal: diff_frac_p90         # any window motion column, e.g. diff_frac_p90, mog2_frac_max
     threshold: 0.005              # 0.5% of pixels ~ one small distant person (~380 px at 320x240) changing in >=1 of 10 frames
-  detector:
+  detector:                       # min_conf builds the windows tables' object columns; changing it changes those tables
     classes: [person, bicycle, car, motorcycle, bus, truck]
     min_frames: 2                 # class must appear in at least this many frames of the window
     min_conf: 0.4                 # detection confidence used when counting objects in windows
