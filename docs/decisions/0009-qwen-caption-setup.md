@@ -1,7 +1,8 @@
 # 0009: Qwen caption setup: 2x upscaled frames + prompt v2
 
 - **Date:** 2026-12-15
-- **Status:** Accepted. Confirmed on the 20 check videos; the 4x GPU time was accepted for the recall gain.
+- **Status:** Provisional (updated 2026-12-16). 2x + v2 is the working default; v1 is kept, and the final
+  choice is made at the end-to-end QA evaluation (see Open question).
 - **Spec:** `docs/prompts/stage3c-qwen-tuning-prompt.md`. Full results:
   `runs/tuning/qwen/2026-12-15_1408/summary.md`.
 
@@ -37,12 +38,45 @@ Stage 3c tuning runner read that tag.
 - No single change passed the keep rule in its round; 2x was a near miss (+7.1), and the combination
   was a follow-up chosen after seeing those results, then confirmed on the untouched check videos.
 
+## Full dev set (Stage 3b rerun, `runs/caption_metrics/20261215-221557_2292bf6_metrics`)
+
+| Metric (32 dev videos) | Qwen v1 | Qwen 2x + v2 | Gemini |
+|---|---|---|---|
+| Caption recall (239 events, judged) | 0.439 | **0.536** | 0.720 |
+| Caption recall on anomaly events (41, judged) | 14/41 | 16/41 | 28/41 |
+| Anomaly-event recall (41; the model's own `anomaly` flag) | **28/41** | **23/41** | 30/41 |
+| Hallucination flagged / quiet windows | 13/175 | 12/175 | 6/175 |
+| Events per window | 1.43 | 1.63 | 1.44 |
+| Normal-video false alarms | 0 | 0 | 0 |
+
+Qwen − Gemini caption recall: −28.0 [−36.4, −19.8] with v1, −18.4 [−28.6, −10.1] with 2x + v2.
+The tuning videos are part of dev, so the dev gain is slightly optimistic; the check videos alone gave +9.6.
+
+## Open question: which variant to keep
+
+Both variants stay on disk and are one config switch apart (`captioning.qwen.tag`, `prompt_version`,
+`upscale`; v1 = `qwen3vl8b-fp8`, prompt 1, upscale 1). They are not chosen between on caption metrics:
+
+- 2x + v2 describes clearly more (+9.7 pts caption recall over 239 events, confirmed on held-out
+  check videos), which is what search and agent answers mostly depend on.
+- Its anomaly flag hit fewer anomaly events (23 vs 28 of 41). The sample is small and the flag is
+  noisy: the same setup hit 27/41 summed over its tuning and check runs, so most of the gap is
+  within run-to-run variation. Treat it as a watch item, not evidence against 2x + v2.
+- It costs 3–4x the GPU time per footage hour.
+
+**Decide at the end-to-end QA evaluation:** build the index from each variant and compare agent
+answers. How much the flag matters depends on the design: if alerts or tools filter on
+`anomaly: true`, measure the flag on more data (not the test split) or add a dedicated anomaly
+check; if the agent searches caption text, caption recall dominates. Until then, downstream code
+must read the caption tag from config so either variant can be rebuilt.
+
 ## Consequences
 
 - About 3–4x the GPU time per footage hour (the 2x clip is ~2700 prompt tokens vs ~715).
 - Events/window rose 1.66 → 1.99 on the check videos (within the 0.5 limit); failed windows 16 of 372
   vs 9–13; hallucination flags and normal-video false alarms unchanged.
-- Stage 3b metrics and the viewer follow `captioning.qwen.tag`: dev must be recaptioned with
-  `python -m anveshan.caption --model qwen --split dev` before rerunning them.
+- Stage 3b metrics and the viewer follow `captioning.qwen.tag`. Dev was recaptioned with 2x + v2 on
+  2026-12-15 (`runs/captioning/20261215-213814_2292bf6_qwen3vl8b-fp8-x2-v2_W8_S6`: 17 of 675 windows
+  failed, all whitespace loops, 7 of them in `Normal_Videos_944_x264`; 502 vs 137 s per footage hour).
 - Native clips and Stage 2's cache keys are unchanged; upscaled clips live in `fps2_x2/` and their
   cache key adds scale and interpolation.
