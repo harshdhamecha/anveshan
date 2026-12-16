@@ -90,6 +90,34 @@ def test_cache_key_changes_with_every_input(change):
     assert _key(**change) != _key()
 
 
+def test_cache_key_native_clip_unchanged_by_upscale_support():
+    # Stage 2's cached captions must stay hits: no scale fields for native clips
+    assert "scale" not in key_inputs(_meta(), "m", 1, "p", 5, {"t": 1})
+    assert _key(meta=_meta(scale=1.0)) == _key()
+
+
+def test_cache_key_upscaled_clip_includes_scale_and_interp():
+    up = _meta(width=640, height=480, scale=2.0, interp="cubic")
+    assert _key(meta=up) != _key(meta=_meta(width=640, height=480))
+    assert _key(meta=up) != _key(meta={**up, "interp": "linear"})
+
+
+def test_model_setup_qwen_override_gemini_shared():
+    from anveshan.caption.__main__ import model_setup
+
+    cfg = load_settings().captioning
+    q = cfg.qwen
+    assert model_setup(cfg, "qwen") == (q.prompt_version or cfg.prompt_version, float(q.upscale),
+                                        q.upscale_interpolation)
+    assert model_setup(cfg, "gemini") == (cfg.prompt_version, 1.0, "cubic")
+
+
+def test_new_qwen_setup_never_writes_over_stage2_captions():
+    q = load_settings().captioning.qwen
+    if q.upscale != 1 or q.prompt_version is not None:
+        assert q.tag != q.stage2_tag
+
+
 # ---------------------------------------------------------------- runner: retry, failure, cache hit
 
 
@@ -247,6 +275,31 @@ def test_model_clip_frames_and_no_audio(tmp_path):
             assert len(c.streams.audio) == 0
             assert float(c.streams.video[0].average_rate) == 2.0
             assert sum(1 for _ in c.decode(video=0)) == m["n_frames"]
+
+
+def test_upscaled_model_clips_match_tuning_clips(tmp_path):
+    from anveshan.eval.qwen_tuning import build_tuning_clips
+
+    src, wdf, meta = _dev_video()
+    ws = [Window(meta["video_id"], r["window_idx"], r["start"], r["end"], False)
+          for r in wdf.head(2).iter_rows(named=True)]
+    native = build_model_clips(src, ws, 2.0, 18, tmp_path / "p", "W8_S6")
+    up = build_model_clips(src, ws, 2.0, 18, tmp_path / "p", "W8_S6", scale=2.0, interp="cubic")
+    tune = build_tuning_clips(src, ws, 2.0, 2.0, 2.0, "cubic", 18, tmp_path / "t")
+    for w in ws:
+        n, u = native[w.window_idx], up[w.window_idx]
+        assert "scale" not in n and u["scale"] == 2.0 and u["interp"] == "cubic"
+        assert (u["width"], u["height"]) == (2 * n["width"], 2 * n["height"])
+        assert model_clip_paths(tmp_path / "p", "W8_S6", 2.0, w, 2.0)[0] != model_clip_paths(
+            tmp_path / "p", "W8_S6", 2.0, w)[0]
+        # the pipeline sends Qwen exactly the frames the Stage 3c tuning runs were scored on
+        tclip = tmp_path / "t" / w.video_id / f"{w.window_idx:04d}.mp4"
+        pclip = model_clip_paths(tmp_path / "p", "W8_S6", 2.0, w, 2.0)[0]
+        with av.open(str(tclip)) as a, av.open(str(pclip)) as b:
+            fa = [f.to_ndarray(format="bgr24") for f in a.decode(video=0)]
+            fb = [f.to_ndarray(format="bgr24") for f in b.decode(video=0)]
+        assert len(fa) == len(fb) == u["n_frames"] == tune[w.window_idx]["n_frames"]
+        assert all((x == y).all() for x, y in zip(fa, fb))
 
 
 # ---------------------------------------------------------------- viewer

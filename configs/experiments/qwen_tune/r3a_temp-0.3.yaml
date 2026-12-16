@@ -1,0 +1,10 @@
+# Round 3a: temperature 0.3 vs the recommended 0.7 (generation_config.json; top_p 0.8 and top_k 20 stay at the
+# server's generation_config defaults because they are not sent).
+name: r3a_temp-0.3
+round: r3a
+model: qwen
+videos: tuning
+source: caption
+base: r0_v1-baseline
+change: {sampling: {temperature: 0.3}}
+compare_to: r0_v1-baseline

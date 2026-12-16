@@ -113,13 +113,14 @@ def to_judge_item(it: dict) -> JudgeItem:
     return JudgeItem(it["item_id"], it["sentence"], it["start"], it["end"], it["captions"], it["n_caption_events"])
 
 
-def run_judge(s: Settings, items: list[dict]) -> tuple[list[dict], dict]:
-    """Judge the `judge` items; returns rows (one per item, judged or not) and a cost summary."""
+def run_judge(s: Settings, items: list[dict], run_tag: str = "") -> tuple[list[dict], dict]:
+    """Judge the `judge` items; returns rows (one per item, judged or not) and a cost summary.
+    A non-empty run_tag gives a separate judge-cache entry (a deliberate re-judge)."""
     judge = make_judge(s)
     m = s.judge.model(judge.judge_id)
     todo = [it for it in items if it["status"] == "judge"]
     done = {}
-    for r in judge_all(judge, [to_judge_item(it) for it in todo], concurrency=s.judge.concurrency):
+    for r in judge_all(judge, [to_judge_item(it) for it in todo], run_tag=run_tag, concurrency=s.judge.concurrency):
         done[r.item_id] = r
     rows = []
     for it in items:
@@ -389,10 +390,7 @@ def load_windows(s: Settings) -> dict[str, pl.DataFrame]:
     W, S = (float(x) for x in c.grid.split("/"))
     gt = grid_tag(W, S)
     vids = [e.video_id for e in load_videos(s, c.split)]
-    base = perception_root(s, s.captioning.windows_from)
-    sig = s.gate.motion.signal
-    st1 = pl.concat([pl.read_parquet(base / v / f"windows_{gt}.parquet").select(
-        "video_id", "window_idx", pl.col(sig).alias("motion")) for v in vids])
+    st1 = stage1_motion(s, vids)
     out = {}
     for m, tag in model_tags(s).items():
         d = s.paths.captions / tag / gt
@@ -426,18 +424,140 @@ def person_max_conf(s: Settings, windows: pl.DataFrame) -> dict[tuple[str, int],
     return out
 
 
+def stage1_motion(s: Settings, vids: list[str]) -> pl.DataFrame:
+    """Stage 1 motion statistic (the gate's signal) per window: video_id, window_idx, motion."""
+    W, S = (float(x) for x in s.eval.caption_metrics.grid.split("/"))
+    base = perception_root(s, s.captioning.windows_from)
+    return pl.concat([pl.read_parquet(base / v / f"windows_{grid_tag(W, S)}.parquet").select(
+        "video_id", "window_idx", pl.col(s.gate.motion.signal).alias("motion")) for v in vids])
+
+
+def group_events(ev: pl.DataFrame) -> dict[tuple[str, int], list[dict]]:
+    """events.parquet rows grouped by (video_id, window_idx), in event order."""
+    d: dict = {}
+    for e in ev.sort("video_id", "window_idx", "event_idx").iter_rows(named=True):
+        d.setdefault((e["video_id"], e["window_idx"]), []).append(e)
+    return d
+
+
 def window_events(s: Settings) -> dict[str, dict[tuple[str, int], list[dict]]]:
     c = s.eval.caption_metrics
     W, S = (float(x) for x in c.grid.split("/"))
-    out = {}
-    for m, tag in model_tags(s).items():
-        ev = pl.read_parquet(s.paths.captions / tag / grid_tag(W, S) / "events.parquet").sort(
-            "video_id", "window_idx", "event_idx")
-        d: dict = {}
-        for e in ev.iter_rows(named=True):
-            d.setdefault((e["video_id"], e["window_idx"]), []).append(e)
-        out[m] = d
-    return out
+    return {m: group_events(pl.read_parquet(s.paths.captions / tag / grid_tag(W, S) / "events.parquet"))
+            for m, tag in model_tags(s).items()}
+
+
+def hallucination(s: Settings, wins: dict[str, pl.DataFrame], evs: dict, pmax: dict,
+                  models: list[str]) -> tuple[list[dict], dict]:
+    """Part C: flagged quiet windows (rows) and per-model counts. wins[m] needs the `motion` column."""
+    from anveshan.eval.caption_stats import (
+        flags_person,
+        is_quiet,
+        person_pattern,
+        ratio,
+    )
+
+    c = s.eval.caption_metrics
+    pat = person_pattern(c.person_words)
+    flagged_rows, hall = [], {}
+    for m in models:
+        n_quiet = n_flag = n_quiet_failed = 0
+        for r in wins[m].iter_rows(named=True):
+            k = (r["video_id"], r["window_idx"])
+            if not is_quiet(pmax[k], r["motion"], c.person_min_conf, s.gate.motion.threshold):
+                continue
+            if r["status"] != "ok":
+                n_quiet_failed += 1
+                continue
+            n_quiet += 1
+            evl = evs[m].get(k, [])
+            if flags_person(evl, pat):
+                n_flag += 1
+                flagged_rows.append({"model": m, "video_id": k[0], "window_idx": k[1], "start": r["start"],
+                                     "end": r["end"], "person_max_conf": pmax[k], "motion": r["motion"],
+                                     "caption": "\n".join(f"{e['who']} — {e['action']} — "
+                                                          f"{', '.join(e['objects']) or 'none'} — {e['where']}" for e in evl)})
+        hall[m] = {"quiet_windows": n_quiet, "flagged": n_flag, "proxy": ratio(n_flag, n_quiet),
+                   "quiet_but_failed_excluded": n_quiet_failed}
+    return flagged_rows, hall
+
+
+def per_video_stats(s: Settings, events: pl.DataFrame, elig: pl.DataFrame, wins: dict[str, pl.DataFrame],
+                    evs: dict, caps: dict, pmax: dict, flagged_rows: list[dict], vids: list[str],
+                    cat_of: dict[str, str], models: list[str]) -> dict:
+    """Per (model, video) numerators and denominators of every ratio metric (bootstrap-ready).
+    elig: judge rows without `no_window`, `described` filled with False."""
+    from anveshan.eval.caption_stats import intersect_seconds, is_quiet, union_seconds
+
+    c = s.eval.caption_metrics
+    anom_spans = {v: [(r["start"], r["end"]) for r in events.filter((pl.col("video_id") == v) & (pl.col("label") == "anomaly")).iter_rows(named=True)]
+                  for v in vids}
+    stats: dict = {m: {} for m in models}
+    for m in models:
+        w = wins[m]
+        for v in vids:
+            wv = w.filter(pl.col("video_id") == v)
+            ok = wv.filter(pl.col("status") == "ok")
+            ev_v = elig.filter((pl.col("model") == m) & (pl.col("video_id") == v))
+            an_v = ev_v.filter(pl.col("label") == "anomaly")
+            # anomaly-event recall: >=1 overlapping ok window with an anomaly=true event
+            an_hit = an_n = an_hit_unsure = an_n_unsure = 0
+            for e in events.filter(pl.col("video_id") == v).iter_rows(named=True):
+                ws = overlapping_windows(caps[m].get(v, []), e["start"], e["end"], c.min_overlap_s)
+                if not ws:
+                    continue
+                hit = any(any(x.get("anomaly") for x in evs[m].get((v, x0["window_idx"]), [])) for x0 in ws
+                          if x0["status"] == "ok")
+                if e["label"] == "anomaly":
+                    an_n += 1
+                    an_hit += hit
+                if e["label"] == "anomaly" or e["user_unsure"]:
+                    an_n_unsure += 1
+                    an_hit_unsure += hit
+            flagged = [(r["start"], r["end"]) for r in ok.filter(pl.col("any_anomaly")).iter_rows(named=True)]
+            allw = [(r["start"], r["end"]) for r in wv.iter_rows(named=True)]
+            fsec = union_seconds(flagged)
+            hv = [r for r in flagged_rows if r["model"] == m and r["video_id"] == v]
+            quiet_v = sum(1 for r in ok.iter_rows(named=True)
+                          if is_quiet(pmax[(v, r["window_idx"])], r["motion"], c.person_min_conf, s.gate.motion.threshold))
+            stats[m][v] = {
+                "normal_video": cat_of[v] == NORMAL,
+                "rec_n": int(ev_v["described"].sum()), "rec_d": ev_v.height,
+                "arec_n": int(an_v["described"].sum()), "arec_d": an_v.height,
+                "h_n": len(hv), "h_d": quiet_v,
+                "ev": int(ok["n_events"].sum()), "win": ok.height, "win0": int((ok["n_events"] == 0).sum()),
+                "an_hit": an_hit, "an_n": an_n, "an_hit_u": an_hit_unsure, "an_n_u": an_n_unsure,
+                "flag_sec": fsec, "foot_sec": union_seconds(allw),
+                "flag_out_sec": fsec - intersect_seconds(flagged, anom_spans[v]),
+            }
+    return stats
+
+
+def metric_functions(stats: dict) -> dict:
+    """{metric name: f(model, video list) -> value}: ratio of sums over the listed videos (a video
+    listed twice counts twice, which is what the paired bootstrap needs)."""
+    from anveshan.eval.caption_stats import ratio
+
+    def rs(num: str, den: str, only_normal: bool | None = None, scale: float = 1.0):
+        def f(m: str, vl: list[str]) -> float:
+            sel = [stats[m][v] for v in vl if only_normal is None or stats[m][v]["normal_video"] == only_normal]
+            return ratio(sum(x[num] for x in sel) * scale, sum(x[den] for x in sel))
+        return f
+
+    def fa_per_hour(m: str, vl: list[str]) -> float:
+        sel = [stats[m][v] for v in vl if stats[m][v]["normal_video"]]
+        return ratio(sum(x["flag_sec"] for x in sel), sum(x["foot_sec"] for x in sel) / 3600)
+
+    return {
+        "caption_recall": rs("rec_n", "rec_d"),
+        "caption_recall_anomaly_events": rs("arec_n", "arec_d"),
+        "hallucination_proxy": rs("h_n", "h_d"),
+        "events_per_window": rs("ev", "win"),
+        "share_windows_zero_events": rs("win0", "win"),
+        "anomaly_event_recall": rs("an_hit", "an_n"),
+        "normal_false_alarm_seconds_per_hour": fa_per_hour,
+        "anomaly_event_recall_unsure_as_anomaly": rs("an_hit_u", "an_n_u"),
+    }
 
 
 def cmd_metrics(s: Settings, args) -> int:
@@ -445,15 +565,7 @@ def cmd_metrics(s: Settings, args) -> int:
     import random
 
     from anveshan.caption.clips import Window, preview_clip_path
-    from anveshan.eval.caption_stats import (
-        flags_person,
-        intersect_seconds,
-        is_quiet,
-        paired_bootstrap,
-        person_pattern,
-        ratio,
-        union_seconds,
-    )
+    from anveshan.eval.caption_stats import paired_bootstrap, ratio
     from anveshan.eval.spotcheck_page import render_spotcheck_page
 
     c = s.eval.caption_metrics
@@ -510,28 +622,8 @@ def cmd_metrics(s: Settings, args) -> int:
     only.write_csv(run / "win_loss_events.csv")
 
     # ---- Part C: hallucination proxy
-    pat = person_pattern(c.person_words)
     pmax = person_max_conf(s, wins[models[0]])
-    flagged_rows, hall = [], {}
-    for m in models:
-        n_quiet = n_flag = n_quiet_failed = 0
-        for r in wins[m].iter_rows(named=True):
-            k = (r["video_id"], r["window_idx"])
-            if not is_quiet(pmax[k], r["motion"], c.person_min_conf, s.gate.motion.threshold):
-                continue
-            if r["status"] != "ok":
-                n_quiet_failed += 1
-                continue
-            n_quiet += 1
-            evl = evs[m].get(k, [])
-            if flags_person(evl, pat):
-                n_flag += 1
-                flagged_rows.append({"model": m, "video_id": k[0], "window_idx": k[1], "start": r["start"],
-                                     "end": r["end"], "person_max_conf": pmax[k], "motion": r["motion"],
-                                     "caption": "\n".join(f"{e['who']} — {e['action']} — "
-                                                          f"{', '.join(e['objects']) or 'none'} — {e['where']}" for e in evl)})
-        hall[m] = {"quiet_windows": n_quiet, "flagged": n_flag, "proxy": ratio(n_flag, n_quiet),
-                   "quiet_but_failed_excluded": n_quiet_failed}
+    flagged_rows, hall = hallucination(s, wins, evs, pmax, models)
     out["hallucination"] = hall
     out["person_words"] = list(c.person_words)
     fl = pl.DataFrame(flagged_rows)
@@ -556,69 +648,12 @@ def cmd_metrics(s: Settings, args) -> int:
     out["spotcheck_missing_clips"] = sum(not it["clip"] for it in items)
 
     # ---- per-video stats (ratio-of-sums metrics, bootstrap-ready)
-    anom_spans = {v: [(r["start"], r["end"]) for r in events.filter((pl.col("video_id") == v) & (pl.col("label") == "anomaly")).iter_rows(named=True)]
-                  for v in vids}
-    stats: dict = {m: {} for m in models}
     caps = load_captions(s)
-    for m in models:
-        w = wins[m]
-        for v in vids:
-            wv = w.filter(pl.col("video_id") == v)
-            ok = wv.filter(pl.col("status") == "ok")
-            ev_v = elig.filter((pl.col("model") == m) & (pl.col("video_id") == v))
-            an_v = ev_v.filter(pl.col("label") == "anomaly")
-            # anomaly-event recall: >=1 overlapping ok window with an anomaly=true event
-            an_hit = an_n = an_hit_unsure = an_n_unsure = 0
-            for e in events.filter(pl.col("video_id") == v).iter_rows(named=True):
-                ws = overlapping_windows(caps[m].get(v, []), e["start"], e["end"], c.min_overlap_s)
-                if not ws:
-                    continue
-                hit = any(any(x.get("anomaly") for x in evs[m].get((v, x0["window_idx"]), [])) for x0 in ws
-                          if x0["status"] == "ok")
-                if e["label"] == "anomaly":
-                    an_n += 1
-                    an_hit += hit
-                if e["label"] == "anomaly" or e["user_unsure"]:
-                    an_n_unsure += 1
-                    an_hit_unsure += hit
-            flagged = [(r["start"], r["end"]) for r in ok.filter(pl.col("any_anomaly")).iter_rows(named=True)]
-            allw = [(r["start"], r["end"]) for r in wv.iter_rows(named=True)]
-            fsec = union_seconds(flagged)
-            hv = [r for r in flagged_rows if r["model"] == m and r["video_id"] == v]
-            quiet_v = sum(1 for r in ok.iter_rows(named=True)
-                          if is_quiet(pmax[(v, r["window_idx"])], r["motion"], c.person_min_conf, s.gate.motion.threshold))
-            stats[m][v] = {
-                "normal_video": cat_of[v] == NORMAL,
-                "rec_n": int(ev_v["described"].sum()), "rec_d": ev_v.height,
-                "arec_n": int(an_v["described"].sum()), "arec_d": an_v.height,
-                "h_n": len(hv), "h_d": quiet_v,
-                "ev": int(ok["n_events"].sum()), "win": ok.height, "win0": int((ok["n_events"] == 0).sum()),
-                "an_hit": an_hit, "an_n": an_n, "an_hit_u": an_hit_unsure, "an_n_u": an_n_unsure,
-                "flag_sec": fsec, "foot_sec": union_seconds(allw),
-                "flag_out_sec": fsec - intersect_seconds(flagged, anom_spans[v]),
-            }
-
-    def rs(num: str, den: str, only_normal: bool | None = None, scale: float = 1.0):
-        def f(m: str, vl: list[str]) -> float:
-            sel = [stats[m][v] for v in vl if only_normal is None or stats[m][v]["normal_video"] == only_normal]
-            return ratio(sum(x[num] for x in sel) * scale, sum(x[den] for x in sel))
-        return f
-
-    def fa_per_hour(m: str, vl: list[str]) -> float:
-        sel = [stats[m][v] for v in vl if stats[m][v]["normal_video"]]
-        return ratio(sum(x["flag_sec"] for x in sel), sum(x["foot_sec"] for x in sel) / 3600)
-
-    metrics = {
-        "caption_recall": rs("rec_n", "rec_d"),
-        "caption_recall_anomaly_events": rs("arec_n", "arec_d"),
-        "hallucination_proxy": rs("h_n", "h_d"),
-        "events_per_window": rs("ev", "win"),
-        "share_windows_zero_events": rs("win0", "win"),
-        "anomaly_event_recall": rs("an_hit", "an_n"),
-        "normal_false_alarm_seconds_per_hour": fa_per_hour,
-    }
+    stats = per_video_stats(s, events, elig, wins, evs, caps, pmax, flagged_rows, vids, cat_of, models)
+    metrics = metric_functions(stats)
+    unsure = metrics.pop("anomaly_event_recall_unsure_as_anomaly")
     out["metrics"] = {name: {m: f(m, vids) for m in models} for name, f in metrics.items()}
-    out["metrics"]["anomaly_event_recall_unsure_as_anomaly"] = {m: rs("an_hit_u", "an_n_u")(m, vids) for m in models}
+    out["metrics"]["anomaly_event_recall_unsure_as_anomaly"] = {m: unsure(m, vids) for m in models}
     nv = [v for v in vids if cat_of[v] == NORMAL]
     av = [v for v in vids if cat_of[v] != NORMAL]
     out["anomaly"] = {m: {

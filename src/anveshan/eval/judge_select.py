@@ -117,8 +117,13 @@ def load_sentence_labels(path: Path) -> dict[tuple[str, int], str]:
 def load_caption_windows(s: Settings, tag: str, grid: str) -> dict[str, list[dict]]:
     """{video_id: [window dict with its caption events]} for one captioning model."""
     d = s.paths.captions / tag / grid
-    wins = pl.read_parquet(d / "windows.parquet").sort("video_id", "window_idx")
-    evs = pl.read_parquet(d / "events.parquet").sort("video_id", "window_idx", "event_idx")
+    return caption_windows_from_tables(pl.read_parquet(d / "windows.parquet"), pl.read_parquet(d / "events.parquet"))
+
+
+def caption_windows_from_tables(wins: pl.DataFrame, evs: pl.DataFrame) -> dict[str, list[dict]]:
+    """Same structure as load_caption_windows, from Stage 2-schema windows/events tables."""
+    wins = wins.sort("video_id", "window_idx")
+    evs = evs.sort("video_id", "window_idx", "event_idx")
     ev_by = defaultdict(list)
     for e in evs.iter_rows(named=True):
         ev_by[(e["video_id"], e["window_idx"])].append(
@@ -132,7 +137,8 @@ def load_caption_windows(s: Settings, tag: str, grid: str) -> dict[str, list[dic
 
 
 def model_tags(s: Settings) -> list[str]:
-    return [s.captioning.qwen.tag, s.captioning.gemini.tag]
+    # Stage 3a labelled Stage 2's v1 captions, so it stays on them after the Qwen setup changes
+    return [s.captioning.qwen.stage2_tag, s.captioning.gemini.tag]
 
 
 def load_candidates(s: Settings) -> tuple[pl.DataFrame, dict[str, dict[str, list[dict]]], dict]:

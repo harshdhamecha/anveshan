@@ -100,7 +100,13 @@ captioning:                       # stage 2: one VLM call per window -> structur
   grid: {length_s: 8.0, stride_s: 6.0}   # default grid (decision from the gate eval); others via --window/--stride
   windows_from: yolo11m.pt        # whose Stage 1 windows table to read (grids are detector-independent)
   qwen:
-    tag: qwen3vl8b-fp8            # folder name under paths.captions
+    tag: qwen3vl8b-fp8-x2-v2      # folder name under paths.captions (new tag per setup, so older captions survive)
+    stage2_tag: qwen3vl8b-fp8     # Stage 2's v1 captions (native size, prompt v1): Stage 3a labels and the
+                                  # Stage 3c tuning baselines read these, so they are never overwritten
+    prompt_version: 2             # Qwen-only override of captioning.prompt_version (Stage 3c: 2x + v2 kept)
+    upscale: 2                    # frames resized by this factor before encoding (Stage 3c: +9.6 pts recall on
+                                  # check videos vs v1, ~4x GPU time); 1 = native size
+    upscale_interpolation: cubic  # cv2 interpolation for upscale (cubic | linear | nearest)
     model: Qwen/Qwen3-VL-8B-Instruct-FP8   # must be listed by <base_url>/models (serving/serve.sh vl8b)
     base_url: http://localhost:8000/v1
     concurrency: 16               # = vLLM --max-num-seqs
@@ -310,3 +316,21 @@ eval:
       - {id: trk_t1_s0.5_eoff_o10_c0.3_pva_hb1, mode: track, heartbeat: true, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 1.0, shape_min: 0.5, shape_min_size_px: 0.0}
       - {id: trk_t0.25_s0.5_eoff_o10_c0.3_pva_hb0, mode: track, heartbeat: false, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 0.25, shape_min: 0.5, shape_min_size_px: 0.0}
       - {id: trk_t1_s0.5_eoff_o10_c0.3_pva_hb0, mode: track, heartbeat: false, min_conf: 0.3, classes: [person, bicycle, car, motorcycle, bus, truck, dog, cat, cow, horse], min_obs: 10, travel_min: 1.0, shape_min: 0.5, shape_min_size_px: 0.0}
+  qwen_tuning:                    # stage 3c: anveshan.eval.qwen_tuning (Qwen3-VL-8B caption tuning, one factor at a time)
+    split_version: 1              # eval/dev_tuning_split_v<N>.json (immutable once written)
+    seed: 42                      # split draw
+    n_tuning: 12                  # tuning videos; the other dev videos are the check set
+    min_normal_tuning: 3          # normal videos in the tuning set
+    experiments_dir: configs/experiments/qwen_tune   # one <experiment>.yaml per run
+    keep_rule:                    # a change replaces the incumbent only if both hold (vs the incumbent, tuning videos)
+      min_recall_gain: 0.03       # caption recall must rise by >= max(this, noise_multiplier x Round 0 recall noise)
+      noise_multiplier: 2.0
+      max_events_per_window_rise: 0.5
+    upscale_interpolation: cubic  # cv2 interpolation for the resolution experiment (cubic | linear | nearest)
+    qwen_video_tokens:            # Qwen3-VL-8B video token geometry (preprocessor_config.json: patch 16 x merge 2,
+      patch_px: 32                # temporal_patch_size 2); overheads fitted on the 2026-12-15 probe with a 1-token
+      temporal_patch: 2           # text (8/16/32 frames 320x240 -> 363/715/1425 tokens; 16 frames 640x480 -> 2475)
+      overhead_per_pair: 8        # timestamp tokens per frame pair
+      overhead_fixed: 11          # vision start/end + chat template
+    gemini_cost_stop_factor: 1.25 # stop before the Gemini check run if its estimate exceeds Stage 2's Gemini cost
+                                  # for the same videos by more than this factor

@@ -1,0 +1,9 @@
+# Follow-up (asked 2026-12-15): 2x upscale combined with prompt v2 (the best Round 1 prompt by recall).
+name: r5_res-2x-prompt-v2
+round: r5
+model: qwen
+videos: tuning
+source: caption
+base: r2b_res-2x
+change: {prompt_version: 2}
+compare_to: r0_v1-baseline

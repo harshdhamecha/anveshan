@@ -15,7 +15,10 @@ from anveshan.caption.schema import SCHEMA_VERSION
 
 def key_inputs(clip_meta: dict, model_id: str, prompt_version: int, prompt_sha256: str,
                max_events: int, request_settings: dict) -> dict:
-    return {
+    # Upscaled clips add scale and interpolation; native clips keep Stage 2's key unchanged.
+    extra = ({"scale": clip_meta["scale"], "interp": clip_meta["interp"]}
+             if clip_meta.get("scale", 1.0) != 1 else {})
+    return extra | {
         "video_sha256": clip_meta["video_sha256"],
         "start": clip_meta["start"],
         "end": clip_meta["end"],

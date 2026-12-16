@@ -133,7 +133,9 @@ async def main_async(args) -> int:
     windows, total, _durations = load_windows(s, entries, W, S, args.gate, args.limit)
     log.info("%d videos, %d windows (gate %s keeps %d)", len(entries), total, args.gate, windows.height)
 
-    prompt = load_prompt(cfg.prompt_version)
+    prompt_version, scale, interp = model_setup(cfg, args.model)
+    prompt = load_prompt(prompt_version)
+    log.info("prompt v%d, frames upscaled x%g", prompt_version, scale)
     req = client.request_settings()
     jobs = []
     t0 = time.monotonic()
@@ -141,7 +143,8 @@ async def main_async(args) -> int:
         vw = windows.filter(pl.col("video_id") == e.video_id)
         ws = [Window(e.video_id, r["window_idx"], r["start"], r["end"], r["_last"])
               for r in vw.iter_rows(named=True)]
-        metas = build_model_clips(e.path, ws, cfg.fps, cfg.clip_crf, s.paths.clips, grid, force=args.force)
+        metas = build_model_clips(e.path, ws, cfg.fps, cfg.clip_crf, s.paths.clips, grid, force=args.force,
+                                  scale=scale, interp=interp)
         for w in ws:
             if w.window_idx not in metas:
                 continue
@@ -149,7 +152,7 @@ async def main_async(args) -> int:
             system, user = prompt.render(cfg.max_events, w.end - w.start)
             ki = key_inputs(m, client.model_id, prompt.version, prompt.sha256, cfg.max_events, req)
             jobs.append(Job(e.video_id, w.window_idx, w.start, w.end,
-                            model_clip_paths(s.paths.clips, grid, cfg.fps, w)[0], m, system, user, ki,
+                            model_clip_paths(s.paths.clips, grid, cfg.fps, w, scale)[0], m, system, user, ki,
                             cache_path(s.paths.captions, client.tag, grid, e.video_id, w.window_idx)))
     log.info("model-input clips ready: %d (%.1fs)", len(jobs), time.monotonic() - t0)
 
@@ -175,6 +178,7 @@ async def main_async(args) -> int:
         "gate_settings": s.gate.model_dump() if args.gate == "config" else None,
         "prompt": {"version": prompt.version, "sha256": prompt.sha256},
         "request_settings": req, "captioning": cfg.model_dump(),
+        "frames": {"scale": scale, "interp": interp if scale != 1 else None},
         "packages": package_versions(PACKAGES),
         "video_list": {"path": str(video_list_path()),
                        "sha256": hashlib.sha256(video_list_path().read_bytes()).hexdigest()},
@@ -225,6 +229,15 @@ def covered_seconds(intervals: list[tuple[str, float, float]]) -> float:
             total += max(0.0, b - max(a, end_prev))
             end_prev = max(end_prev, b)
     return total
+
+
+def model_setup(cfg, model: str) -> tuple[int, float, str]:
+    """(prompt version, upscale factor, interpolation) for a model: Qwen may override the shared
+    prompt version and upscale its frames (Stage 3c); Gemini uses the shared prompt at native size."""
+    if model == "qwen":
+        q = cfg.qwen
+        return q.prompt_version or cfg.prompt_version, float(q.upscale), q.upscale_interpolation
+    return cfg.prompt_version, 1.0, "cubic"
 
 
 def client_concurrency(client, cfg) -> int:

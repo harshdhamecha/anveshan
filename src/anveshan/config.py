@@ -213,6 +213,11 @@ class GridSettings(BaseModel):
 
 class QwenCaptionSettings(BaseModel):
     tag: str = "qwen3vl8b-fp8"
+    # Stage 2's v1 captions; readers that must stay on them (Stage 3a labels, Stage 3c baselines) use this.
+    stage2_tag: str = "qwen3vl8b-fp8"
+    prompt_version: int | None = Field(None, ge=1)  # None: captioning.prompt_version
+    upscale: float = Field(1.0, ge=1.0, le=4.0)
+    upscale_interpolation: Literal["cubic", "linear", "nearest"] = "cubic"
     model: str = "Qwen/Qwen3-VL-8B-Instruct-FP8"
     base_url: str = "http://localhost:8000/v1"
     concurrency: int = Field(16, ge=1)
@@ -528,6 +533,38 @@ class TrackGateSettings(BaseModel):
         return v if v.is_absolute() else ROOT / v
 
 
+class QwenTuningKeepRule(BaseModel):
+    min_recall_gain: float = Field(ge=0)
+    noise_multiplier: float = Field(ge=0)
+    max_events_per_window_rise: float = Field(ge=0)
+
+
+class QwenVideoTokens(BaseModel):
+    patch_px: int = Field(gt=0)
+    temporal_patch: int = Field(ge=1)
+    overhead_per_pair: int = Field(ge=0)
+    overhead_fixed: int = Field(0, ge=0)
+
+
+class QwenTuningSettings(BaseModel):
+    """Stage 3c: Qwen3-VL-8B caption tuning on dev (anveshan.eval.qwen_tuning)."""
+
+    split_version: int = Field(ge=1)
+    seed: int = 42
+    n_tuning: int = Field(ge=1)
+    min_normal_tuning: int = Field(ge=0)
+    experiments_dir: Path
+    keep_rule: QwenTuningKeepRule
+    upscale_interpolation: Literal["cubic", "linear", "nearest"] = "cubic"
+    qwen_video_tokens: QwenVideoTokens
+    gemini_cost_stop_factor: float = Field(gt=1)
+
+    @field_validator("experiments_dir")
+    @classmethod
+    def _absolute(cls, v: Path) -> Path:
+        return v if v.is_absolute() else ROOT / v
+
+
 class EvalSettings(BaseModel):
     # Only the keys used by typed code are modelled; eval.selection etc. are read by scripts.
     gate_eval: GateEvalSettings | None = None
@@ -536,6 +573,7 @@ class EvalSettings(BaseModel):
     gate_impact: GateImpactSettings | None = None
     gate_impact_track: GateImpactSettings | None = None  # Stage 1c Part D: same schema, track-gate shortlist
     track_gate: TrackGateSettings | None = None
+    qwen_tuning: QwenTuningSettings | None = None
 
 
 # ---------------------------------------------------------------- root

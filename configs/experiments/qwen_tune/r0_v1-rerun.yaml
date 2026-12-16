@@ -1,0 +1,9 @@
+# Round 0: identical settings, fresh captions (the run seed only changes the cache key).
+name: r0_v1-rerun
+round: r0
+model: qwen
+videos: tuning
+source: caption
+base: r0_v1-baseline
+change: {run_seed: 1}
+compare_to: r0_v1-baseline

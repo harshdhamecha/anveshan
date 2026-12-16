@@ -1,0 +1,9 @@
+# Round 2a: 1 frame per second (8 frames per 8 s window, clip played at 1 fps: real timeline) vs the incumbent's 2.
+name: r2a_fps-1
+round: r2a
+model: qwen
+videos: tuning
+source: caption
+base: r0_v1-baseline
+change: {sample_fps: 1}
+compare_to: r0_v1-baseline

@@ -1,0 +1,9 @@
+# Round 3b: presence_penalty 1.5 (README "Generation Hyperparameters", VL) vs off, at Round 3a's winner.
+name: r3b_presence-on
+round: r3b
+model: qwen
+videos: tuning
+source: caption
+base: r0_v1-baseline
+change: {sampling: {presence_penalty: 1.5}}
+compare_to: r0_v1-baseline
