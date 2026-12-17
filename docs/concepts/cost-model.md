@@ -101,5 +101,5 @@ The report gives $11.93 – $23.98 (it uses each gate's exact cost per kept wind
 
 ## Sources
 
-`runs/gate_impact_track/20261215-130058_55d751a_metrics/cost_sensitivity.csv` and the `cost_sensitivity`
+`runs/gate/impact/track/metrics/20261215-130058_55d751a/cost_sensitivity.csv` and the `cost_sensitivity`
 block of `metrics.json` there (windows per day, busy/quiet counts, $ per window).

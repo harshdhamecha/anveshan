@@ -26,7 +26,7 @@ the main action or a close form of it, so that a search for the event would land
 Wording, exact verb, clothing, counts and roles may differ. An approach, lead-up, aftermath or
 captions that are merely "consistent with" the event do not count.
 
-## Results (`runs/judge_select/`)
+## Results (`runs/judge/selection/prompt_v<N>/`)
 
 | Judge · prompt | vs labels_v1 | kappa | lenient / strict | vs blind labels_v2 | self-consistency |
 |---|---|---|---|---|---|

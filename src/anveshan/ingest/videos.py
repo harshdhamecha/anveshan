@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from anveshan.config import ROOT, Settings
@@ -52,3 +53,17 @@ def load_videos(
             raise ValueError(f"not in split {split!r}: {unknown}")
         return [by_id[i] for i in ids]
     return in_split
+
+
+@lru_cache(maxsize=4)
+def _split_of_ids(list_path: Path) -> dict[str, str]:
+    data = json.loads(list_path.read_text())
+    return {Path(v["video"]).stem: v["split"] for v in data["videos"]}
+
+
+def video_split(video_id: str) -> str:
+    """The split a video belongs to, from the versioned video list (used to place its Stage 1 outputs)."""
+    splits = _split_of_ids(video_list_path())
+    if video_id not in splits:
+        raise ValueError(f"{video_id!r} is not in {video_list_path().name}")
+    return splits[video_id]

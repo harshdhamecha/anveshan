@@ -62,15 +62,25 @@ from anveshan.ingest.gate import select_windows
 from anveshan.ingest.runlog import (
     git_info,
     grid_tag,
-    perception_root,
+    newest_run,
+    run_folder,
     start_run,
+    video_dir,
     write_json_atomic,
 )
 from anveshan.ingest.videos import load_videos
 
 log = logging.getLogger("anveshan.gate_impact")
 
-RUNS = "gate_impact"  # run folder under paths.runs; main() sets it to the config section (gate_impact_track)
+RUNS = "gate_impact"  # the config section this process runs; main() sets it (gate_impact_track = Stage 1c)
+IMPACT_KIND = {"gate_impact": "motion", "gate_impact_track": "track"}  # section -> runs/gate/impact/<kind>/
+
+
+def impact_runs_folder(section: str, step: str) -> str:
+    """runs/gate/impact/<motion|track>/<step>/ for a config section and a step (shortlist, dryrun, judge, metrics)."""
+    if section not in IMPACT_KIND:
+        raise SystemExit(f"no runs folder for section {section!r}; known: {sorted(IMPACT_KIND)}")
+    return run_folder("gate", "impact", IMPACT_KIND[section], step)
 COVERAGE = "recall@0.5"  # Stage 1b's main coverage metric (eval.gate_eval.recall_tau = 0.5)
 MODE_ORDER = ["motion", "detector", "motion_and_detector"]
 
@@ -346,7 +356,7 @@ def pick_examples(cands: list[dict], n: int, seed: int) -> list[dict]:
 
 def cmd_shortlist(s: Settings, args) -> int:
     gi, c = s.eval.gate_impact, s.eval.caption_metrics
-    run = start_run(s.paths.runs, RUNS, "shortlist")
+    run = start_run(s.paths.runs, impact_runs_folder(RUNS, "shortlist"), RUNS)
     st1b = stage1b_settings(s)
     proposal = propose_shortlist(st1b, gi.skip_targets)
 
@@ -412,7 +422,7 @@ def prepare(s: Settings) -> dict:
 
 def cmd_dryrun(s: Settings, args) -> int:
     gi, c = s.eval.gate_impact, s.eval.caption_metrics
-    run = start_run(s.paths.runs, RUNS, "dryrun")
+    run = start_run(s.paths.runs, impact_runs_folder(RUNS, "dryrun"), RUNS)
     P = prepare(s)
     gates, checks, events, caps, items = P["gates"], P["checks"], P["events"], P["caps"], P["items"]
     dense_res, keys, cached, none_items = P["dense_res"], P["keys"], P["cached"], P["none_items"]
@@ -495,7 +505,7 @@ def cmd_judge(s: Settings, args) -> int:
           f"estimate ${est:.2f} at ${c.judge_per_call_usd}/call")
     if est > s.judge.cost_confirm_usd and not args.yes:
         raise SystemExit(f"estimate above judge.cost_confirm_usd ({s.judge.cost_confirm_usd}); rerun with --yes")
-    run = start_run(s.paths.runs, RUNS, "judge")
+    run = start_run(s.paths.runs, impact_runs_folder(RUNS, "judge"), RUNS)
     _, billed = run_judge(s, list(first.values()))
     rows, summ = run_judge(s, items)
     if summ["billed_calls"]:
@@ -588,11 +598,11 @@ def project_per_day(windows_per_day: float, share: float, keep_busy: float, keep
     return windows_per_day * (share * keep_busy * cost_busy + (1 - share) * keep_quiet * cost_quiet)
 
 
-def latest_gate_impact_run(s: Settings, suffix: str) -> Path:
-    runs = sorted((s.paths.runs / RUNS).glob(f"*_{suffix}"))
-    if not runs:
-        raise SystemExit(f"no {RUNS} run ending in _{suffix}")
-    return runs[-1]
+def latest_gate_impact_run(s: Settings, step: str) -> Path:
+    run = newest_run(s.paths.runs / impact_runs_folder(RUNS, step))
+    if run is None:
+        raise SystemExit(f"no run under runs/{impact_runs_folder(RUNS, step)}/")
+    return run
 
 
 LOST_REASON = {"gated_out": "gated_out", "no_captions": "no_captions", "judge": "judge_no"}
@@ -619,7 +629,7 @@ def cmd_metrics(s: Settings, args) -> int:
     gi, c = s.eval.gate_impact, s.eval.caption_metrics
     jrun = latest_gate_impact_run(s, "judge")
     P = prepare(s)
-    run = start_run(s.paths.runs, RUNS, "metrics")
+    run = start_run(s.paths.runs, impact_runs_folder(RUNS, "metrics"), RUNS)
     gates, kept, events, caps = P["gates"], P["kept"], P["events"], P["caps"]
     gids, models = list(gates), ["qwen", "gemini"]
     entries = {e.id: e for e in gi.shortlist}
@@ -913,7 +923,7 @@ def cmd_metrics(s: Settings, args) -> int:
 
     W, S = (float(z) for z in c.grid.split("/"))
     gt = grid_tag(W, S)
-    st1_files = [perception_root(s, s.captioning.windows_from) / v / f"windows_{gt}.parquet" for v in vids]
+    st1_files = [video_dir(s, v, s.captioning.windows_from) / f"windows_{gt}.parquet" for v in vids]
     files = [labels_path(c), *[tables_dir(s.paths.captions, tag, gt, c.split) / f for tag in model_tags(s).values()
                                for f in ("windows.parquet", "events.parquet")],
              gi.caption_judge_run / "judge_results.parquet", gi.caption_metrics_run / "flagged_windows.csv",
@@ -1340,7 +1350,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--yes", action="store_true", help="skip the cost confirmation")
     ap.add_argument("--section", default="gate_impact",
                     help="eval config section with the shortlist (gate_impact = Stage 3c, gate_impact_track = Stage 1c); "
-                         "runs go to runs/<section>/")
+                         "runs go to runs/gate/impact/<motion|track>/<step>/")
     ap.add_argument("--config", type=Path, default=None)
     a = ap.parse_args(argv)
     s = load_settings(a.config) if a.config else load_settings()

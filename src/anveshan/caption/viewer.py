@@ -2,7 +2,7 @@
 
     uv run python -m anveshan.caption.viewer --split dev [--videos ID ...] [--grids 8/6 4/3]
 
-Writes runs/captioning/viewer/index.html: plain HTML + CSS + vanilla JS in one file, caption data
+Writes runs/captions/viewer/<split>/index.html: plain HTML + CSS + vanilla JS in one file, caption data
 embedded as JSON, clips referenced by relative path (preview clips at the source frame rate and a
 thumbnail strip of the exact frames the models saw). Preview clips and strips are generated on
 first use under paths.clips.
@@ -30,7 +30,7 @@ from anveshan.caption.clips import (
 from anveshan.caption.consolidate import duplicate_flags
 from anveshan.config import load_settings
 from anveshan.eval.uca import load_uca
-from anveshan.ingest.runlog import grid_tag, perception_root, start_run
+from anveshan.ingest.runlog import grid_tag, run_folder, start_run, video_dir
 from anveshan.ingest.videos import load_videos
 from anveshan.ingest.windows import windows_filename
 
@@ -63,9 +63,12 @@ def build_strip(clip_path: Path, force: bool = False) -> Path | None:
     return out
 
 
-def latest_ops(runs_dir: Path, tag: str, grid: str) -> dict | None:
-    """ops_summary.csv of the most recent captioning run for this model and grid."""
-    runs = sorted((runs_dir / "captioning").glob(f"*_{tag}_{grid}*/ops_summary.csv"))
+def latest_ops(runs_dir: Path, tag: str, grid: str, split: str) -> dict | None:
+    """ops_summary.csv of the most recent captioning run for this model, grid and split."""
+    from anveshan.caption.__main__ import latest_caption_run
+
+    run = latest_caption_run(runs_dir, tag, grid, split)
+    runs = [run / "ops_summary.csv"] if run and (run / "ops_summary.csv").exists() else []
     if not runs:
         return None
     with open(runs[-1]) as f:
@@ -93,13 +96,13 @@ def slim(rec: dict | None) -> dict | None:
 
 def collect(s, split: str, entries, grids, models, out_dir: Path, force: bool) -> dict:
     cfg = s.captioning
-    base = perception_root(s, cfg.windows_from)
     uca_path = s.eval.gate_eval.annotations.dev if s.eval.gate_eval else None
     uca = load_uca(uca_path) if uca_path and uca_path.exists() else {}
     rel = lambda p: os.path.relpath(p, out_dir) if p else None
     videos = []
     for e in entries:
-        meta = json.loads((base / e.video_id / "meta.json").read_text())
+        vdir = video_dir(s, e.video_id, cfg.windows_from)
+        meta = json.loads((vdir / "meta.json").read_text())
         u = uca.get(e.video_id, {})
         v = {"id": e.video_id, "category": e.category, "duration": meta["duration"],
              "uca": [{"i": i, "start": float(a), "end": float(b), "text": t}
@@ -108,7 +111,7 @@ def collect(s, split: str, entries, grids, models, out_dir: Path, force: bool) -
         for g in grids:
             W, S = (float(x) for x in g.split("/"))
             gt = grid_tag(W, S)
-            p = base / e.video_id / windows_filename(W, S)
+            p = vdir / windows_filename(W, S)
             if not p.exists():
                 continue
             wdf = pl.read_parquet(p)
@@ -136,7 +139,7 @@ def collect(s, split: str, entries, grids, models, out_dir: Path, force: bool) -
             v["grids"][g] = wins
         if v["grids"]:
             videos.append(v)
-    ops = {t: {g: latest_ops(s.paths.runs, t, grid_tag(*(float(x) for x in g.split("/")))) for g in grids}
+    ops = {t: {g: latest_ops(s.paths.runs, t, grid_tag(*(float(x) for x in g.split("/"))), split) for g in grids}
            for t in models}
     return {"models": models, "grids": grids, "videos": videos, "ops": ops}
 
@@ -149,8 +152,8 @@ def main(argv=None) -> int:
     ap.add_argument("--force", action="store_true", help="rebuild preview clips and strips")
     args = ap.parse_args(argv)
     s = load_settings()
-    start_run(s.paths.runs, "caption_viewer")
-    out_dir = s.paths.runs / "captioning" / "viewer"
+    out_dir = s.paths.runs / run_folder("captions", "viewer", args.split)  # index.html; run logs beside it
+    start_run(s.paths.runs, run_folder("captions", "viewer", args.split), "caption_viewer")
     out_dir.mkdir(parents=True, exist_ok=True)
     models = [s.captioning.qwen.tag, s.captioning.gemini.tag]
     data = collect(s, args.split, load_videos(s, args.split, args.videos), args.grids, models, out_dir, args.force)

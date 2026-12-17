@@ -16,6 +16,7 @@ import json
 import logging
 import sys
 import time
+from pathlib import Path
 
 import polars as pl
 
@@ -30,9 +31,11 @@ from anveshan.ingest.gate import gate_input, select_windows
 from anveshan.ingest.runlog import (
     git_info,
     grid_tag,
+    newest_run,
     package_versions,
-    perception_root,
+    run_folder,
     start_run,
+    video_dir,
     write_json_atomic,
     write_parquet_atomic,
 )
@@ -60,10 +63,10 @@ def parse_args(argv=None):
 
 
 def load_windows(s, entries, length, stride, gate_mode, limit):
-    base = perception_root(s, s.captioning.windows_from)
+    model = s.captioning.windows_from
     frames, missing, durations = [], [], {}
     for e in entries:
-        p = base / e.video_id / windows_filename(length, stride)
+        p = video_dir(s, e.video_id, model) / windows_filename(length, stride)
         if not p.exists():
             missing.append(e.video_id)
             continue
@@ -73,14 +76,14 @@ def load_windows(s, entries, length, stride, gate_mode, limit):
         else:
             df = df.with_columns((pl.col("window_idx") == pl.col("window_idx").max()).alias("_last"))
         frames.append(df)
-        durations[e.video_id] = json.loads((base / e.video_id / "meta.json").read_text())["duration"]
+        durations[e.video_id] = json.loads((video_dir(s, e.video_id, model) / "meta.json").read_text())["duration"]
     if missing:
-        raise SystemExit(f"no {windows_filename(length, stride)} for {missing} under {base}; "
+        raise SystemExit(f"no {windows_filename(length, stride)} for {missing} under {s.paths.perception}; "
                          "run `python -m anveshan.ingest.windows --window W --stride S` first")
     windows = pl.concat(frames)
     total = windows.height
     if gate_mode == "config":
-        ready = gate_input(windows, s.gate, lambda v: base / v)
+        ready = gate_input(windows, s.gate, lambda v: video_dir(s, v, model))
         windows = select_windows(ready, s.gate).filter("keep").drop("track_activity", "trk_min_conf", strict=False)
     return windows, total, durations
 
@@ -118,7 +121,7 @@ async def main_async(args) -> int:
     S = args.stride or cfg.grid.stride_s
     grid = grid_tag(W, S)
     client = make_client(args.model, s)
-    run_dir = start_run(s.paths.runs, "captioning", client.tag, grid)
+    run_dir = start_run(s.paths.runs, caption_runs_folder(client.tag, grid, args.split), "captioning")
     for noisy in ("httpx", "httpx2", "google_genai"):  # one INFO line per request otherwise
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
@@ -186,8 +189,9 @@ async def main_async(args) -> int:
     }
     write_json_atomic(manifest, run_dir / "manifest.json")
     if isinstance(client, GeminiClient):
-        prev = sorted(p for p in (s.paths.runs / "captioning").glob(f"*_{client.tag}_*/manifest.json")
-                      if p.parent != run_dir)
+        # any earlier run of this model, any grid or split
+        prev = sorted((p for p in (s.paths.runs / "captions" / "models" / client.tag).glob("*/*/*/manifest.json")
+                       if p.parent != run_dir), key=lambda p: p.parent.name)
         if prev:
             old = json.loads(prev[-1].read_text()).get("server", {}).get("gemini_version")
             if old and old != server.get("gemini_version"):
@@ -237,6 +241,16 @@ def covered_seconds(intervals: list[tuple[str, float, float]]) -> float:
             total += max(0.0, b - max(a, end_prev))
             end_prev = max(end_prev, b)
     return total
+
+
+def caption_runs_folder(tag: str, grid: str, split: str) -> str:
+    """runs/captions/models/<tag>/<grid>/<split>/: the same shape as data/captions."""
+    return run_folder("captions", "models", tag, grid, split)
+
+
+def latest_caption_run(runs_dir: Path, tag: str, grid: str, split: str) -> Path | None:
+    """The most recent captioning run of this model, grid and split (it wrote the split's tables)."""
+    return newest_run(runs_dir / caption_runs_folder(tag, grid, split))
 
 
 def model_setup(cfg, model: str) -> tuple[int, float, str]:

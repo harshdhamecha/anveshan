@@ -45,8 +45,10 @@ from anveshan.eval.uca import build_events, load_uca
 from anveshan.ingest.runlog import (
     git_info,
     grid_tag,
-    perception_root,
+    newest_run,
+    run_folder,
     start_run,
+    video_dir,
     write_json_atomic,
 )
 from anveshan.ingest.videos import load_videos
@@ -68,8 +70,8 @@ def load_events(s: Settings) -> tuple[pl.DataFrame, dict]:
     Stage 1b duration bucket."""
     c = s.eval.caption_metrics
     cats = {e.video_id: e.category for e in load_videos(s, c.split)}
-    base = perception_root(s, s.captioning.windows_from)
-    durations = {v: json.loads((base / v / "meta.json").read_text())["duration"] for v in cats}
+    wm = s.captioning.windows_from  # detector whose Stage 1 outputs the captions used
+    durations = {v: json.loads((video_dir(s, v, wm) / "meta.json").read_text())["duration"] for v in cats}
     edges = s.eval.gate_eval.duration_buckets_s
     events, checks = build_events(load_uca(c.annotations), cats, durations, list(cats),
                                   s.eval.gate_eval.duration_mismatch_s, edges)
@@ -179,7 +181,7 @@ def manifest_base(s: Settings) -> dict:
 
 def cmd_dryrun(s: Settings, args) -> int:
     c = s.eval.caption_metrics
-    run = start_run(s.paths.runs, "caption_metrics", "dryrun")
+    run = start_run(s.paths.runs, run_folder("captions", "metrics", "dryrun"), "caption_metrics")
     events, _ = load_events(s)
     caps = load_captions(s)
     all_items = build_items(events, caps, c.min_overlap_s)
@@ -222,11 +224,14 @@ def cmd_dryrun(s: Settings, args) -> int:
 
 
 def stage2_run_dir(s: Settings, tag: str) -> Path:
-    W, S = (float(x) for x in s.eval.caption_metrics.grid.split("/"))
-    runs = sorted((s.paths.runs / "captioning").glob(f"*_{tag}_{grid_tag(W, S)}"))
-    if not runs:
-        raise SystemExit(f"no Stage 2 run for {tag}")
-    return runs[-1]  # the latest run wrote the consolidated tables (checked below)
+    from anveshan.caption.__main__ import latest_caption_run
+
+    c = s.eval.caption_metrics
+    W, S = (float(x) for x in c.grid.split("/"))
+    run = latest_caption_run(s.paths.runs, tag, grid_tag(W, S), c.split)
+    if run is None:
+        raise SystemExit(f"no Stage 2 run for {tag} ({c.split})")
+    return run  # the latest run wrote the consolidated tables (checked below)
 
 
 def stage2_checks(s: Settings) -> dict:
@@ -235,9 +240,9 @@ def stage2_checks(s: Settings) -> dict:
     W, S = (float(x) for x in c.grid.split("/"))
     gt = grid_tag(W, S)
     vids = [e.video_id for e in load_videos(s, c.split)]
-    base = perception_root(s, s.captioning.windows_from)
-    expected = pl.concat([pl.read_parquet(base / v / f"windows_{gt}.parquet").select("video_id", "window_idx",
-                                                                                      "start", "end") for v in vids])
+    wm = s.captioning.windows_from  # detector whose Stage 1 outputs the captions used
+    expected = pl.concat([pl.read_parquet(video_dir(s, v, wm) / f"windows_{gt}.parquet").select(
+        "video_id", "window_idx", "start", "end") for v in vids])
     out = {}
     for m, tag in model_tags(s).items():
         tb = tables_dir(s.paths.captions, tag, gt, c.split)  # tables + per-window cache records
@@ -333,7 +338,7 @@ def stage2_checks(s: Settings) -> dict:
 
 
 def cmd_checks(s: Settings, args) -> int:
-    run = start_run(s.paths.runs, "caption_metrics", "checks")
+    run = start_run(s.paths.runs, run_folder("captions", "metrics", "checks"), "caption_metrics")
     res = stage2_checks(s)
     write_json_atomic(res, run / "checks.json")
     print(json.dumps(res, indent=1))
@@ -355,7 +360,7 @@ def cmd_judge(s: Settings, args) -> int:
     print(f"{n_judge} judge calls, {to_bill} not cached; estimate ${est:.2f} at ${c.judge_per_call_usd}/call")
     if est > s.judge.cost_confirm_usd and not args.yes:
         raise SystemExit(f"estimate above judge.cost_confirm_usd ({s.judge.cost_confirm_usd}); rerun with --yes")
-    run = start_run(s.paths.runs, "caption_metrics", "judge")
+    run = start_run(s.paths.runs, run_folder("captions", "metrics", "judge"), "caption_metrics")
     rows, summ = run_judge(s, items)
     res = pl.DataFrame(rows).join(events.select("event_id", "video_id", "category", "event_idx", "start", "end",
                                                 "duration", "bucket", "label", "user_unsure", "sentence"),
@@ -374,11 +379,11 @@ def cmd_judge(s: Settings, args) -> int:
 # ---------------------------------------------------------------- Parts B-F: metrics
 
 
-def latest_run(s: Settings, suffix: str) -> Path:
-    runs = sorted((s.paths.runs / "caption_metrics").glob(f"*_{suffix}"))
-    if not runs:
-        raise SystemExit(f"no caption_metrics run ending in _{suffix}")
-    return runs[-1]
+def latest_run(s: Settings, step: str) -> Path:
+    run = newest_run(s.paths.runs / run_folder("captions", "metrics", step))
+    if run is None:
+        raise SystemExit(f"no runs/captions/metrics/{step} run")
+    return run
 
 
 def run_start_iso(run: Path) -> str:
@@ -413,11 +418,11 @@ def person_max_conf(s: Settings, windows: pl.DataFrame) -> dict[tuple[str, int],
 
     from anveshan.ingest.windows import window_frame_mask
 
-    base = perception_root(s, s.captioning.windows_from)
+    wm = s.captioning.windows_from  # detector whose Stage 1 outputs the captions used
     out = {}
     for vid, g in windows.group_by("video_id"):
         vid = vid[0]
-        det = pl.read_parquet(base / vid / "detections.parquet").filter(pl.col("class_name") == "person")
+        det = pl.read_parquet(video_dir(s, vid, wm) / "detections.parquet").filter(pl.col("class_name") == "person")
         t, conf = det["t"].to_numpy(), det["conf"].to_numpy()
         last = g["window_idx"].max()
         for r in g.iter_rows(named=True):
@@ -429,8 +434,8 @@ def person_max_conf(s: Settings, windows: pl.DataFrame) -> dict[tuple[str, int],
 def stage1_motion(s: Settings, vids: list[str]) -> pl.DataFrame:
     """Stage 1 motion statistic (the gate's signal) per window: video_id, window_idx, motion."""
     W, S = (float(x) for x in s.eval.caption_metrics.grid.split("/"))
-    base = perception_root(s, s.captioning.windows_from)
-    return pl.concat([pl.read_parquet(base / v / f"windows_{grid_tag(W, S)}.parquet").select(
+    wm = s.captioning.windows_from  # detector whose Stage 1 outputs the captions used
+    return pl.concat([pl.read_parquet(video_dir(s, v, wm) / f"windows_{grid_tag(W, S)}.parquet").select(
         "video_id", "window_idx", pl.col(s.gate.motion.signal).alias("motion")) for v in vids])
 
 
@@ -577,7 +582,7 @@ def cmd_metrics(s: Settings, args) -> int:
     events, _ = load_events(s)
     wins = load_windows(s)
     evs = window_events(s)
-    run = start_run(s.paths.runs, "caption_metrics", "metrics")
+    run = start_run(s.paths.runs, run_folder("captions", "metrics", "metrics"), "caption_metrics")
     models = list(model_tags(s))
     vids = [e.video_id for e in load_videos(s, c.split)]
     cat_of = {e.video_id: e.category for e in load_videos(s, c.split)}
@@ -1000,7 +1005,7 @@ def cmd_report(s: Settings, args) -> int:
     (run / "summary.md").write_text("\n".join(L) + "\n")
 
     # copy the Part A pages next to the Part C page, and record input hashes in the manifest
-    for sub in sorted((s.paths.runs / "anomaly_labels").glob("*/*.html")):
+    for sub in sorted((s.paths.runs / "captions" / "anomaly_labels").glob("*/*/*.html")):  # <step>/<run>/
         shutil.copy(sub, run / f"partA_{sub.name}")
     man = json.loads((run / "manifest.json").read_text())
     W, S = (float(x) for x in c.grid.split("/"))

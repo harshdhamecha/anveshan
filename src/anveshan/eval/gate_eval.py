@@ -12,7 +12,7 @@ gate settings is run through Stage 1's own select_windows, and each setting is s
 - skip rate: share of windows dropped (pooled over all videos); kept seconds for cross-grid cost
 - grid ceiling: recall with mode `none` (losses caused by the grid itself, not the gate)
 
-The tool reports; it never picks a gate. Outputs go to runs/gate_eval/<timestamp>_<git short hash>/.
+The tool reports; it never picks a gate. Outputs go to runs/gate/sweep/<sweep file stem>/<split>/<timestamp>_<git short hash>/.
 """
 
 import argparse
@@ -55,7 +55,9 @@ from anveshan.ingest.runlog import (
     git_info,
     package_versions,
     perception_root,
+    run_folder,
     start_run,
+    video_dir,
     write_json_atomic,
 )
 from anveshan.ingest.videos import VideoEntry, load_videos, video_list_path
@@ -125,13 +127,13 @@ def check_stage1(settings: Settings, models: list[str], video_ids: list[str]) ->
     hashes, durations = {}, {}
     for m in models:
         base = perception_root(settings, m)
-        missing = [v for v in video_ids if not (base / v / "meta.json").exists()]
+        missing = [v for v in video_ids if not (video_dir(settings, v, m) / "meta.json").exists()]
         if missing:
             raise SystemExit(
                 f"no Stage 1 outputs for {m} in {base} for {missing}. Run:\n"
                 f"  uv run python -m anveshan.ingest.perceive --split <split> --model {m}"
             )
-        metas = {v: json.loads((base / v / "meta.json").read_text()) for v in video_ids}
+        metas = {v: json.loads((video_dir(settings, v, m) / "meta.json").read_text()) for v in video_ids}
         by_hash: dict[str, list[str]] = {}
         for v, meta in metas.items():
             by_hash.setdefault(meta["stage_config_hash"], []).append(v)
@@ -156,12 +158,11 @@ def load_tables(settings: Settings, model: str, grid: tuple[float, float], video
     consistency check: if rebuilding it gives something different, it is stale and we warn.
     """
     w, s = grid
-    base = perception_root(settings, model)
     name = windows_filename(w, s)
     per_conf: dict[float, list[pl.DataFrame]] = {c: [] for c in confs}
     built_missing, stale = [], []
     for v in video_ids:
-        d = base / v
+        d = video_dir(settings, v, model)
 
         def build(conf: float, d: Path = d) -> pl.DataFrame:
             return windows_for_video(d, w, s, settings.windows.min_window_s,
@@ -192,7 +193,7 @@ def load_tables(settings: Settings, model: str, grid: tuple[float, float], video
     if with_tracks:  # Stage 1c mode `track`: per-track activity, computed in memory at the same min_conf
         from anveshan.ingest.track_activity import with_track_activity
 
-        out = {c: with_track_activity(lambda v: base / v, df, c) for c, df in out.items()}
+        out = {c: with_track_activity(lambda v: video_dir(settings, v, model), df, c) for c, df in out.items()}
     return out
 
 
@@ -293,6 +294,11 @@ def per_event_rows(sel: pl.DataFrame, cov: pl.DataFrame, tau: float) -> pl.DataF
 # ---------------------------------------------------------------- main
 
 
+def sweep_runs_folder(sweep: Path, split: str) -> str:
+    """runs/gate/sweep/<sweep file stem>/<split>/: one folder of runs per sweep file."""
+    return run_folder("gate", "sweep", Path(sweep).stem, split)
+
+
 def build_parser(ge) -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Gate recall vs skip rate against UCA annotations.")
     ap.add_argument("--split", default="dev", choices=["dev", "test"])
@@ -321,7 +327,7 @@ def main(argv=None) -> int:
               "gate choice", file=sys.stderr)
         return 2
 
-    run_dir = start_run(settings.paths.runs, "gate_eval")
+    run_dir = start_run(settings.paths.runs, sweep_runs_folder(args.sweep, args.split), "gate_eval")
     run_id = run_dir.name
     test_warning = None
     if args.split == "test":
@@ -526,7 +532,7 @@ def main(argv=None) -> int:
                 for v in video_ids:
                     gate_plots.timeline(
                         video_id=v, category=category[v], grid=g, model=m, setting_id=sid,
-                        perception_dir=perception_root(settings, model_file(m)) / v,
+                        perception_dir=video_dir(settings, v, model_file(m)),
                         windows=sel.filter(pl.col("video_id") == v),
                         events=cov.filter(pl.col("video_id") == v),
                         gate=gate, default_gate=default_gate, tau=tau,

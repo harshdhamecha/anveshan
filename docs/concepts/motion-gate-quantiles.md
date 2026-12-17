@@ -100,6 +100,6 @@ the list of later options if long real footage shows the margin breaking.
 ## Sources
 
 - Thresholds: `eval.gate_impact.shortlist` in `configs/default.yaml` (resolved values stored next to each ID)
-- Stage 1b sweep report and Stage 3c gate impact: `runs/gate_eval/…/summary.md`,
-  `runs/gate_impact/20261215-104730_55d751a_metrics/summary.md`
+- Stage 1b sweep report and Stage 3c gate impact: `runs/gate/sweep/gate_v1/dev/…/summary.md`,
+  `runs/gate/impact/motion/metrics/20261215-104730_55d751a/summary.md`
 - Decision: `docs/prompts/stage1c-track-gate-prompt.md` (no pixel-motion gating, no dataset-quantile thresholds)

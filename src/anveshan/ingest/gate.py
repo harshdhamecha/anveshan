@@ -15,7 +15,13 @@ import typing
 import polars as pl
 
 from anveshan.config import GateMode, GateSettings, load_settings
-from anveshan.ingest.runlog import grid_tag, perception_root, start_run
+from anveshan.ingest.runlog import (
+    grid_tag,
+    perception_root,
+    run_folder,
+    start_run,
+    video_dir,
+)
 from anveshan.ingest.track_activity import with_track_activity
 from anveshan.ingest.videos import load_videos
 from anveshan.ingest.windows import windows_filename
@@ -154,11 +160,11 @@ def main(argv=None) -> int:
     W = args.window or s.windows.length_s
     S = args.stride or s.windows.stride_s
     base = perception_root(s, args.model)
-    start_run(s.paths.runs, "gate", base.name, grid_tag(W, S))
+    start_run(s.paths.runs, run_folder("gate", "apply", base.name, grid_tag(W, S), args.split), "gate")
 
     frames, missing = [], []
     for e in load_videos(s, args.split, args.videos):
-        p = base / e.video_id / windows_filename(W, S)
+        p = video_dir(s, e.video_id, args.model) / windows_filename(W, S)
         if p.exists():
             frames.append(pl.read_parquet(p))
         else:
@@ -168,7 +174,7 @@ def main(argv=None) -> int:
         return 1
     windows = pl.concat(frames)
     if gate.track is not None:  # also lets --all-modes include `track`
-        windows = with_track_activity(lambda v: base / v, windows, gate.track.min_conf)
+        windows = with_track_activity(lambda v: video_dir(s, v, args.model), windows, gate.track.min_conf)
 
     sel = select_windows(windows, gate)
     per_video = summary(sel)

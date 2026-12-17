@@ -287,9 +287,14 @@ def test_consolidation_tables():
 
 
 def _dev_video():
+    from anveshan.ingest.runlog import video_dir
+    from anveshan.ingest.videos import load_videos
+
     s = load_settings()
-    base = s.paths.perception / "yolo11m"
-    for d in sorted(base.glob("*/windows_W8_S6.parquet")):
+    for e in load_videos(s, "dev"):
+        d = video_dir(s, e.video_id, "yolo11m.pt") / "windows_W8_S6.parquet"
+        if not d.exists():
+            continue
         meta = json.loads((d.parent / "meta.json").read_text())
         if Path(meta["source_path"]).exists():
             return Path(meta["source_path"]), pl.read_parquet(d), meta

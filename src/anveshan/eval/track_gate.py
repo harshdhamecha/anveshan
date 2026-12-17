@@ -3,7 +3,7 @@
     uv run python -m anveshan.eval.track_gate signals    # Part A: signals, sanity table, distributions, preview
     uv run python -m anveshan.eval.track_gate compare    # Parts B-C: busy/quiet keep rates, Stage 1b reproduction, shortlist
     uv run python -m anveshan.eval.track_gate failures   # Part E: why the track gates lose events (after gate_impact metrics)
-    uv run python -m anveshan.eval.track_gate report     # summary.md in the latest runs/gate_impact_track/*_metrics
+    uv run python -m anveshan.eval.track_gate report     # summary.md in the latest runs/gate/impact/track/metrics/ run
 
 Signals come from anveshan.ingest.track_activity (object-relative: body sizes, never dataset quantiles).
 Busy / quiet windows use Stage 3c's label-based split (busy = overlaps a UCA event by >= min(1 s, duration)).
@@ -22,11 +22,14 @@ import numpy as np
 import polars as pl
 
 from anveshan.config import ROOT, Settings, load_settings
+from anveshan.eval.gate_impact import impact_runs_folder
 from anveshan.ingest.runlog import (
     git_info,
     grid_tag,
-    perception_root,
+    newest_run,
+    run_folder,
     start_run,
+    video_dir,
     write_json_atomic,
 )
 from anveshan.ingest.track_activity import box_signals, video_track_signals
@@ -42,14 +45,13 @@ def _grid(s: Settings) -> tuple[float, float]:
 
 def stage1_windows(s: Settings, vids: list[str]) -> pl.DataFrame:
     tg = s.eval.track_gate
-    base = perception_root(s, tg.detector)
     gt = grid_tag(*_grid(s))
-    return pl.concat([pl.read_parquet(base / v / f"windows_{gt}.parquet") for v in vids])
+    return pl.concat([pl.read_parquet(video_dir(s, v, tg.detector) / f"windows_{gt}.parquet") for v in vids])
 
 
 def all_signals(s: Settings, windows: pl.DataFrame, min_conf: float) -> pl.DataFrame:
-    base = perception_root(s, s.eval.track_gate.detector)
-    return pl.concat([video_track_signals(base / v, g, min_conf)
+    det = s.eval.track_gate.detector
+    return pl.concat([video_track_signals(video_dir(s, v, det), g, min_conf)
                       for (v,), g in windows.group_by("video_id", maintain_order=True)])
 
 
@@ -70,10 +72,9 @@ def old_displacement(x1, y1, x2, y2) -> float:
 
 def sanity_table(s: Settings) -> pl.DataFrame:
     tg = s.eval.track_gate
-    base = perception_root(s, tg.detector)
     rows = []
     for c in tg.sanity_cases:
-        d = pl.read_parquet(base / c.video_id / "detections.parquet").filter(
+        d = pl.read_parquet(video_dir(s, c.video_id, tg.detector) / "detections.parquet").filter(
             (pl.col("track_id") == c.track_id) & (pl.col("t") >= c.start) & (pl.col("t") < c.end)).sort("t")
         strong = d.filter(pl.col("conf") >= tg.min_conf)
         b = lambda df: [df[k].to_numpy() for k in ("x1", "y1", "x2", "y2")]
@@ -134,7 +135,7 @@ def cmd_signals(s: Settings, args) -> int:
     from anveshan.eval.track_gate_plots import distributions
 
     tg = s.eval.track_gate
-    run = start_run(s.paths.runs, "track_gate", "signals")
+    run = start_run(s.paths.runs, SIGNALS_RUNS, "track_gate")
     vids = [e.video_id for e in load_videos(s, tg.split)]
     windows = stage1_windows(s, vids)
     sig = all_signals(s, windows, tg.min_conf)
@@ -211,9 +212,11 @@ def cmd_signals(s: Settings, args) -> int:
 
 
 def latest_sweep_run(s: Settings, sweep: Path) -> Path:
-    """Latest runs/gate_eval/* made from this exact sweep file (by sha256)."""
+    """Latest runs/gate/sweep/<sweep stem>/<split>/* made from this exact sweep file (by sha256)."""
+    from anveshan.eval.gate_eval import sweep_runs_folder
+
     sha = hashlib.sha256(Path(sweep).read_bytes()).hexdigest()
-    for run in sorted((s.paths.runs / "gate_eval").glob("*"), reverse=True):
+    for run in sorted((s.paths.runs / sweep_runs_folder(sweep, s.eval.track_gate.split)).glob("*"), reverse=True):
         m = run / "manifest.json"
         if m.exists() and json.loads(m.read_text()).get("sweep_sha256") == sha:
             return run
@@ -317,7 +320,7 @@ def cmd_compare(s: Settings, args) -> int:
     from anveshan.eval.track_gate_plots import compare_plot
 
     tg = s.eval.track_gate
-    run = start_run(s.paths.runs, "track_gate", "compare")
+    run = start_run(s.paths.runs, COMPARE_RUNS, "track_gate")
     srun = latest_sweep_run(s, tg.sweep)
     st = pl.read_csv(srun / "settings.csv")
     vids = [e.video_id for e in load_videos(s, tg.split)]
@@ -411,11 +414,16 @@ def section_settings(s: Settings, section: str) -> Settings:
     return s.model_copy(update={"eval": s.eval.model_copy(update={"gate_impact": getattr(s.eval, section)})})
 
 
-def latest_run_in(s: Settings, folder: str, suffix: str) -> Path:
-    runs = sorted((s.paths.runs / folder).glob(f"*_{suffix}"))
-    if not runs:
-        raise SystemExit(f"no runs/{folder}/*_{suffix}")
-    return runs[-1]
+SIGNALS_RUNS = run_folder("gate", "sweep", "track_signals")
+COMPARE_RUNS = run_folder("gate", "sweep", "track_compare")
+
+
+def latest_run_in(s: Settings, folder: str) -> Path:
+    """The newest run in runs/<folder>/ (e.g. SIGNALS_RUNS, or gate_impact.impact_runs_folder(...))."""
+    run = newest_run(s.paths.runs / folder)
+    if run is None:
+        raise SystemExit(f"no run under runs/{folder}/")
+    return run
 
 
 def cmd_failures(s: Settings, args) -> int:
@@ -423,10 +431,9 @@ def cmd_failures(s: Settings, args) -> int:
     from anveshan.eval.judge_select import overlapping_windows
 
     tg, c = s.eval.track_gate, s.eval.caption_metrics
-    mrun = latest_run_in(s, "gate_impact_track", "metrics")
+    mrun = latest_run_in(s, impact_runs_folder("gate_impact_track", "metrics"))
     st = section_settings(s, "gate_impact_track")
     gates, kept, _, st1 = load_shortlist(st)
-    base = perception_root(s, tg.detector)
     by_vid = {v: g.sort("window_idx").to_dicts() for (v,), g in st1.group_by("video_id")}
     confs = {g.track.min_conf for g in gates.values() if g.mode == "track"}
     sig = {cf: all_signals(s, st1.select("video_id", "window_idx", "start", "end"), cf) for cf in confs}
@@ -436,7 +443,7 @@ def cmd_failures(s: Settings, args) -> int:
             trk_by[cf].setdefault((r["video_id"], r["window_idx"]), []).append(r)
     untracked: dict[tuple[str, int, float], set[str]] = {}
     for v, wins in by_vid.items():
-        d = pl.read_parquet(base / v / "detections.parquet").filter(pl.col("track_id").is_null())
+        d = pl.read_parquet(video_dir(s, v, tg.detector) / "detections.parquet").filter(pl.col("track_id").is_null())
         from anveshan.ingest.windows import window_frame_mask
 
         t = d["t"].to_numpy()
@@ -500,10 +507,10 @@ def cmd_report(s: Settings, args) -> int:
     _ci = lambda r: f"{r['diff']:+.3f} [{r['ci_low']:+.3f}, {r['ci_high']:+.3f}]"
 
     tg = s.eval.track_gate
-    mrun = latest_run_in(s, "gate_impact_track", "metrics")
-    crun = latest_run_in(s, "track_gate", "compare")
-    srun = latest_run_in(s, "track_gate", "signals")
-    m3c = latest_run_in(s, "gate_impact", "metrics")
+    mrun = latest_run_in(s, impact_runs_folder("gate_impact_track", "metrics"))
+    crun = latest_run_in(s, COMPARE_RUNS)
+    srun = latest_run_in(s, SIGNALS_RUNS)
+    m3c = latest_run_in(s, impact_runs_folder("gate_impact", "metrics"))
     for src, name in ((crun / "tradeoff_track.png", "tradeoff_track.png"), (srun / "distributions.png", "signal_distributions.png")):
         shutil.copy(src, mrun / name)
     H = pl.read_csv(mrun / "headline.csv")
@@ -673,7 +680,7 @@ def cmd_report(s: Settings, args) -> int:
       "strict thresholds. The table gives, for each anomaly-labelled event lost *below thresholds* by some gate, the "
       f"largest travel and shape of any person track (≥ {tg.min_obs} boxes at confidence ≥ {tg.min_conf}) in the "
       "windows overlapping the event, and the gates that lose it.\n")
-    jrun = latest_run_in(s, "gate_impact_track", "judge")
+    jrun = latest_run_in(s, impact_runs_folder("gate_impact_track", "judge"))
     EV = pl.read_parquet(jrun / "judge_results.parquet").unique("event_id").select("event_id", "video_id", "start", "end")
     SIG = (pl.read_parquet(srun / "signals.parquet").with_columns(class_group(tg.class_groups))
            .filter((pl.col("group") == "person") & (pl.col("n_obs") >= tg.min_obs)))

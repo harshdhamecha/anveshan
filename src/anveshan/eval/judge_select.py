@@ -1,7 +1,7 @@
 """Choose the caption judge: sample UCA events, build blinded items, label them, run judges, report.
 
     uv run python -m anveshan.eval.judge_select sample   # Steps 1b-2: sample_v1.csv, items_v1.jsonl, items_key_v1.csv
-    uv run python -m anveshan.eval.judge_select label    # Step 3: runs/judge_select/label.html (+ event clips)
+    uv run python -m anveshan.eval.judge_select label    # Step 3: runs/judge/selection/labeling/label.html (+ event clips)
     uv run python -m anveshan.eval.judge_select run [--yes] [--limit N] [--judges ID ...]   # Step 4
     uv run python -m anveshan.eval.judge_select report [--run DIR]   # Step 6, only with complete labels
 
@@ -48,7 +48,8 @@ from anveshan.ingest.runlog import (
     grid_tag,
     new_run_dir,
     package_versions,
-    perception_root,
+    run_folder,
+    video_dir,
     write_json_atomic,
 )
 from anveshan.ingest.videos import load_videos
@@ -149,8 +150,8 @@ def load_candidates(s: Settings) -> tuple[pl.DataFrame, dict[str, dict[str, list
     gt = grid_tag(W, S)
     entries = load_videos(s, "dev")
     cats = {e.video_id: e.category for e in entries}
-    base = perception_root(s, s.captioning.windows_from)
-    durations = {v: json.loads((base / v / "meta.json").read_text())["duration"] for v in cats}
+    wm = s.captioning.windows_from
+    durations = {v: json.loads((video_dir(s, v, wm) / "meta.json").read_text())["duration"] for v in cats}
     gate = s.eval.gate_eval
     events, checks = build_events(load_uca(js.annotations), cats, durations, list(cats),
                                   gate.duration_mismatch_s if gate else 1.0, [js.short_s])
@@ -461,10 +462,10 @@ def build_event_clips(s: Settings, items: list[dict]) -> None:
     js = s.eval.judge_select
     W, S = (float(x) for x in js.grid.split("/"))
     paths = {e.video_id: e.path for e in load_videos(s, "dev")}
-    base = perception_root(s, s.captioning.windows_from)
+    wm = s.captioning.windows_from
     by_video: dict[str, dict[int, Window]] = defaultdict(dict)
     for it in items:
-        dur = json.loads((base / it["video_id"] / "meta.json").read_text())["duration"]
+        dur = json.loads((video_dir(s, it["video_id"], wm) / "meta.json").read_text())["duration"]
         by_video[it["video_id"]][it["event_idx"]] = Window(
             it["video_id"], it["event_idx"], it["clip_start"], it["clip_end"], it["clip_end"] >= dur - 1e-3)
     for vid, wins in sorted(by_video.items()):
@@ -477,7 +478,7 @@ def cmd_label(s: Settings) -> int:
     v = s.eval.judge_select.version
     items = load_items(v)
     build_event_clips(s, items)
-    out_dir = s.paths.runs / "judge_select"
+    out_dir = labeling_dir(s)
     out_dir.mkdir(parents=True, exist_ok=True)
     prompt = load_prompt(s.judge.prompt_version)
     page_items = [page_item(s, it, out_dir) for it in items]
@@ -577,7 +578,7 @@ def cmd_relabel(s: Settings, args) -> int:
               for lab, res in r1.items()}
     disputed, controls, order = select_relabel(ids, {i: v1[i]["label"] for i in ids}, judged,
                                                js.relabel_control_ratio, js.seed + 2)
-    out_dir = s.paths.runs / "judge_select"
+    out_dir = labeling_dir(s)
     by_id = {it["item_id"]: it for it in items}
     build_event_clips(s, [by_id[i] for i in order])
     page = []
@@ -624,7 +625,7 @@ def cmd_run(s: Settings, args) -> int:
     if est > cfg.cost_confirm_usd and not args.yes:
         log.error("estimate above judge.cost_confirm_usd=%.2f; re-run with --yes", cfg.cost_confirm_usd)
         return 1
-    run_dir = Path(args.run_dir) if args.run_dir else s.paths.runs / "judge_select" / args._run_name
+    run_dir = Path(args.run_dir)  # main() creates it under runs/judge/selection/prompt_v<N>/
     for jid in judges:
         judge = make_judge(s, jid)
         m = cfg.model(jid)
@@ -660,15 +661,30 @@ class Progress:
                      t["failed"], t["input"], t["cache_read"], t["cache_write"], t["output"])
 
 
+def selection_root(s: Settings) -> Path:
+    """runs/judge/selection/: one prompt_v<N>/ folder of runs per judge prompt, plus labeling/."""
+    return s.paths.runs / "judge" / "selection"
+
+
+def labeling_dir(s: Settings) -> Path:
+    """label.html, relabel.html and the shared log of sample/label/relabel/report."""
+    return selection_root(s) / "labeling"
+
+
 def latest_run_dir(s: Settings) -> Path | None:
-    runs = sorted(p for p in (s.paths.runs / "judge_select").glob("*") if (p / "run_manifest.json").exists())
-    return runs[-1] if runs else None
+    runs = [p for p in selection_root(s).glob("prompt_v*/*") if (p / "run_manifest.json").exists()]
+    return max(runs, key=lambda p: p.name) if runs else None  # names start with the timestamp
 
 
 def resolve_run_dir(s: Settings, run: str) -> Path:
-    """`--run` takes a path or a bare run-folder name; a bare name is looked up under runs/judge_select."""
+    """`--run` takes a path or a bare run-folder name; a bare name is looked up under runs/judge/selection/prompt_v*/."""
     p = Path(run)
-    return p if p.exists() else s.paths.runs / "judge_select" / run
+    if p.exists():
+        return p
+    hits = list(selection_root(s).glob(f"prompt_v*/{run}"))
+    if len(hits) != 1:
+        raise SystemExit(f"run {run!r}: {len(hits)} matches under {selection_root(s)}")
+    return hits[0]
 
 
 def load_results(run_dir: Path, label: str, tag: str) -> dict[str, dict]:
@@ -768,12 +784,12 @@ def cmd_report(s: Settings, args) -> int:
     ok, why = labels_complete(labels_path, ids)
     if not ok:
         # Guard against peeking: no judge output is read or summarised before the labels are complete.
-        log.error("report refused: %s. Label all %d items in runs/judge_select/label.html, download "
+        log.error("report refused: %s. Label all %d items in runs/judge/selection/labeling/label.html, download "
                   "labels_v%d.csv and move it to %s", why, len(ids), lv, labels_path)
         return 2
     run_dir = resolve_run_dir(s, args.run) if args.run else latest_run_dir(s)
     if run_dir is None:
-        log.error("no judge run found under runs/judge_select; run `run` first")
+        log.error("no judge run found under runs/judge/selection; run `run` first")
         return 1
     if not (run_dir / "run_manifest.json").exists():
         log.error("%s is not a judge run folder (no run_manifest.json)", run_dir)
@@ -909,7 +925,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Choose the caption judge (sample, label, run, report).")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("sample", help="Steps 1b-2: sample events and build blinded items")
-    sub.add_parser("label", help="Step 3: build runs/judge_select/label.html")
+    sub.add_parser("label", help="Step 3: build runs/judge/selection/labeling/label.html")
     r = sub.add_parser("run", help="Step 4: run every judge twice on all items")
     r.add_argument("--yes", action="store_true", help="confirm a run above judge.cost_confirm_usd")
     r.add_argument("--limit", type=int, help="only the first N items (smoke test)")
@@ -917,23 +933,23 @@ def main(argv=None) -> int:
     r.add_argument("--runs", type=int, default=2, choices=[1, 2], help="1 = skip the self-consistency run")
     r.add_argument("--run-dir", help=argparse.SUPPRESS)
     p = sub.add_parser("report", help="Step 6: report (refuses until labels are complete)")
-    p.add_argument("--run", help="run folder (default: latest under runs/judge_select)")
+    p.add_argument("--run", help="run folder (default: latest under runs/judge/selection)")
     p.add_argument("--labels", type=int, help="labels_v<N>.csv to score (default: eval.judge_select.labels_version)")
-    rl = sub.add_parser("relabel", help="build runs/judge_select/relabel.html (blind re-label, then reveal)")
-    rl.add_argument("--run", help="run folder with the judge answers (default: latest under runs/judge_select)")
+    rl = sub.add_parser("relabel", help="build runs/judge/selection/labeling/relabel.html (blind re-label, then reveal)")
+    rl.add_argument("--run", help="run folder with the judge answers (default: latest under runs/judge/selection)")
     args = ap.parse_args(argv)
     s = load_settings()
     if s.eval.judge_select is None or s.judge is None or s.captioning is None:
         raise SystemExit("config needs judge:, eval.judge_select: and captioning: sections")
     if args.cmd == "run":
-        run_dir = new_run_dir(s.paths.runs, "judge_select")
+        run_dir = new_run_dir(s.paths.runs, run_folder("judge", "selection", f"prompt_v{s.judge.prompt_version}"))
         args._run_name = run_dir.name
         args.run_dir = args.run_dir or str(run_dir)
         _log_to(run_dir / "run.log")
         return cmd_run(s, args)
     # sample/label/relabel/report write their outputs to eval/judge or an existing run folder, so they
-    # append to one shared log instead of each creating a runs/judge_select_<cmd>/<stamp>/ folder.
-    log_dir = s.paths.runs / "judge_select"
+    # append to one shared log instead of each creating a run folder.
+    log_dir = labeling_dir(s)
     log_dir.mkdir(parents=True, exist_ok=True)
     _log_to(log_dir / "judge_select.log")
     log.info("---- %s (git %s)", args.cmd, (git_info().get("commit") or "nogit")[:7])

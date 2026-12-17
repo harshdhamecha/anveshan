@@ -37,7 +37,7 @@ from pathlib import Path
 
 from anveshan.config import ROOT, CaptionMetricsSettings, Settings, load_settings
 from anveshan.eval.uca import load_uca
-from anveshan.ingest.runlog import git_info, start_run, write_json_atomic
+from anveshan.ingest.runlog import git_info, run_folder, start_run, write_json_atomic
 from anveshan.ingest.videos import load_videos
 
 log = logging.getLogger("anveshan.anomaly_labels")
@@ -266,7 +266,7 @@ def load_draft(s: Settings) -> tuple[list[dict], dict]:
 
 def cmd_page(s: Settings) -> int:
     c = s.eval.caption_metrics
-    run = start_run(s.paths.runs, "anomaly_labels")
+    run = start_run(s.paths.runs, run_folder("captions", "anomaly_labels", "draft"), "anomaly_labels")
     draft, inputs = load_draft(s)
     items, why = select_verify(draft, c.verify_normal_sample, c.seed)
     (run / "verify.html").write_text(render_page(items, draft, c.labels_version))
@@ -283,7 +283,7 @@ def cmd_page(s: Settings) -> int:
 
 
 def latest_draft(s: Settings) -> Path:
-    runs = sorted((s.paths.runs / "anomaly_labels").glob("*/draft.json"))
+    runs = sorted((s.paths.runs / run_folder("captions", "anomaly_labels", "draft")).glob("*/draft.json"))
     runs = [p for p in runs if "shown" in json.loads(p.read_text())]  # the verification-page run
     if not runs:
         raise SystemExit("no anomaly_labels run with draft.json: run `page` first")
@@ -339,7 +339,8 @@ def cmd_reanswer(s: Settings) -> int:
     by_id = {r["event_id"]: r for r in draft}
     items = [by_id[r["event_id"]] for r in changed]
     random.Random(c.seed + c.labels_version).shuffle(items)
-    run = start_run(s.paths.runs, "anomaly_labels", f"reanswer_v{c.labels_version}")
+    run = start_run(s.paths.runs, run_folder("captions", "anomaly_labels", f"reanswer_v{c.labels_version}"),
+                    "anomaly_labels")
     (run / "reanswer.html").write_text(render_page(items, draft, c.labels_version, ACT_ONLY_RULE))
     write_json_atomic({"git": git_info(), "from_labels": prev.name, "from_sha256": file_sha256(prev),
                        "items": [r["event_id"] for r in items], "rule": ACT_ONLY_RULE}, run / "manifest.json")

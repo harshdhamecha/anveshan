@@ -205,7 +205,7 @@ def round_winner(incumbent: str, decisions: dict[str, dict], recall: dict[str, f
 
 
 def session_root(s: Settings, model: str = "qwen") -> Path:
-    return s.paths.runs / "tuning" / model
+    return s.paths.runs / "captions" / "tuning" / model
 
 
 def current_session(s: Settings) -> Path:

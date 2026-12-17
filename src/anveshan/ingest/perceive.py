@@ -2,7 +2,7 @@
 
     uv run python -m anveshan.ingest.perceive --split dev [--videos ID ...] [--force]
 
-Writes data/perception/<model>/<video_id>/{frames,detections,tracks}.parquet, overlay_mask.png and
+Writes data/perception/<model>/<split>/<video_id>/{frames,detections,tracks}.parquet, overlay_mask.png and
 meta.json. meta.json is written last and marks the video complete; a video is skipped when its
 meta.json has the same stage config hash (use --force to recompute).
 """
@@ -28,7 +28,9 @@ from anveshan.ingest.runlog import (
     git_info,
     package_versions,
     perception_root,
+    run_folder,
     start_run,
+    video_dir,
     write_json_atomic,
     write_parquet_atomic,
 )
@@ -283,9 +285,9 @@ def main(argv=None) -> int:
     if args.model:
         settings.perception.detector.model = args.model
     base = perception_root(settings)
-    run_dir = start_run(settings.paths.runs, "perceive", base.name)
+    run_dir = start_run(settings.paths.runs, run_folder("perception", "perceive", base.name, args.split), "perceive")
     entries = load_videos(settings, args.split, args.videos)
-    log.info("split=%s videos=%d output=%s run=%s", args.split, len(entries), base, run_dir)
+    log.info("split=%s videos=%d output=%s run=%s", args.split, len(entries), base / args.split, run_dir)
 
     check_gpu_free()
     detector = Detector(settings)
@@ -296,7 +298,7 @@ def main(argv=None) -> int:
     metas, failed = [], []
     t_run = time.perf_counter()
     for i, entry in enumerate(entries, 1):
-        out_dir = base / entry.video_id
+        out_dir = video_dir(settings, entry.video_id)
         cfg = stage_config(settings, entry.video_id, weights_sha)
         h = config_hash(cfg)
         meta_path = out_dir / META

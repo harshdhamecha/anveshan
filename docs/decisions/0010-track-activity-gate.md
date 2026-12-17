@@ -7,7 +7,7 @@
   sections stay: Stage 3b's quiet-window definition and the windows tables use them. The Stage 1b
   reproduction check now takes the reference run's own `gate:` block (232/232 still match).
 - **Spec:** `docs/prompts/stage1c-track-gate-prompt.md`. Full results:
-  `runs/gate_impact_track/20261215-130058_55d751a_metrics/summary.md`. Explainer:
+  `runs/gate/impact/track/metrics/20261215-130058_55d751a/summary.md`. Explainer:
   `docs/concepts/track-gate-signals.md`.
 
 ## Context

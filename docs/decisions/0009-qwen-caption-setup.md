@@ -4,7 +4,7 @@
 - **Status:** Provisional (updated 2026-12-16). 2x + v2 is the working default; v1 is kept, and the final
   choice is made at the end-to-end QA evaluation (see Open question).
 - **Spec:** `docs/prompts/stage3c-qwen-tuning-prompt.md`. Full results:
-  `runs/tuning/qwen/2026-12-15_1408/summary.md`.
+  `runs/captions/tuning/qwen/2026-12-15_1408/summary.md`.
 
 ## Context
 
@@ -38,7 +38,7 @@ Stage 3c tuning runner read that tag.
 - No single change passed the keep rule in its round; 2x was a near miss (+7.1), and the combination
   was a follow-up chosen after seeing those results, then confirmed on the untouched check videos.
 
-## Full dev set (Stage 3b rerun, `runs/caption_metrics/20261215-221557_2292bf6_metrics`)
+## Full dev set (Stage 3b rerun, `runs/captions/metrics/metrics/20261215-221557_2292bf6`)
 
 | Metric (32 dev videos) | Qwen v1 | Qwen 2x + v2 | Gemini |
 |---|---|---|---|
@@ -76,7 +76,7 @@ must read the caption tag from config so either variant can be rebuilt.
 - Events/window rose 1.66 → 1.99 on the check videos (within the 0.5 limit); failed windows 16 of 372
   vs 9–13; hallucination flags and normal-video false alarms unchanged.
 - Stage 3b metrics and the viewer follow `captioning.qwen.tag`. Dev was recaptioned with 2x + v2 on
-  2026-12-15 (`runs/captioning/20261215-213814_2292bf6_qwen3vl8b-fp8-x2-v2_W8_S6`: 17 of 675 windows
+  2026-12-15 (`runs/captions/models/qwen3vl8b-fp8-x2-v2/W8_S6/dev/20261215-213814_2292bf6`: 17 of 675 windows
   failed, all whitespace loops, 7 of them in `Normal_Videos_944_x264`; 502 vs 137 s per footage hour).
 - Native clips and Stage 2's cache keys are unchanged; upscaled clips live in `fps2_x2/` and their
   cache key adds scale and interpolation.

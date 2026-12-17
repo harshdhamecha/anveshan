@@ -165,6 +165,6 @@ Gemini dense: 30 / 41 = **0.732**; chosen gate 29 / 41 = **0.707**.
 
 ## Sources
 
-- Stage 3b dense metrics: `runs/caption_metrics/20261214-161859_93b87a1_metrics/summary.md`
-- Stage 1c gated metrics: `runs/gate_impact_track/20261215-130058_55d751a_metrics/`
+- Stage 3b dense metrics: `runs/captions/metrics/metrics/20261214-161859_93b87a1/summary.md`
+- Stage 1c gated metrics: `runs/gate/impact/track/metrics/20261215-130058_55d751a/`
   (`outcome_counts.csv`, `headline.csv`, `coverage_vs_caption_recall.csv`)

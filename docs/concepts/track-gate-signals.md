@@ -6,7 +6,7 @@ The track gate decides which 8 s windows go to the captioning model. It asks one
 
 - Code: `src/anveshan/ingest/track_activity.py` (signals), `src/anveshan/ingest/gate.py::track_pass` (rule)
 - Chosen gate (2026-12-16): `trk_t0.25_s0.3_e1_o10_c0.3_pva_hb1`
-- Results: `runs/gate_impact_track/20261215-130058_55d751a_metrics/summary.md`
+- Results: `runs/gate/impact/track/metrics/20261215-130058_55d751a/summary.md`
 
 ## Inputs
 
@@ -278,5 +278,5 @@ tracks on dev (travel < 0.15), by box size:
 | Analysis settings (sanity cases, class groups) | `eval.track_gate` |
 | Gate ID format | `trk_t{travel}_s{shape}_e{entry/exit min track s}_o{min_obs}_c{min_conf}_{classes}_hb{0/1}`; `off` = not used |
 
-Sources: Part A signals run `runs/track_gate/20261215-121453_55d751a_signals` (`sanity.csv`,
+Sources: Part A signals run `runs/gate/sweep/track_signals/20261215-121453_55d751a` (`sanity.csv`,
 `shape_jitter_still.csv`, `signals.parquet`).
