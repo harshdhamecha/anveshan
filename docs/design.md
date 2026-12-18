@@ -137,9 +137,10 @@ infrared footage at night.
    ```
 
 5. **Validate:** parse with Pydantic and retry once on invalid output; log every failure.
-6. **Store:** keep events in SQLite (with FTS5 full-text search for keywords) and embed each event's
-   text into a FAISS vector index. Cache by a hash of the video and window, so captions are never
-   recomputed.
+6. **Store:** keep videos, tracks, windows and events in Postgres, with each event's text
+   (`{who} {action}, {where}`) embedded by bge-large into pgvector, in the same database (decisions
+   0011–0013). Repeats across overlapping windows share a `group_id` and are collapsed at query time.
+   Captions are cached per window, and embeddings by text hash, so neither is recomputed.
 7. **Measure:** indexing time per hour of footage and cost per hour of footage, for each vision model.
 
 **Open design questions**

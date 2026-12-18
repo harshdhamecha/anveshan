@@ -5,7 +5,7 @@ paths:
   raw_videos: data/raw            # source CCTV videos (gitignored)
   annotations: data/annotations   # dataset annotations, e.g. UCA (gitignored)
   cache: data/cache               # decoded frames, tracker output, intermediate artifacts
-  index: data/index               # SQLite event database and FAISS vector index
+  embedding_models: data/models/embeddings  # fastembed ONNX weights (its default cache is /tmp)
   eval: eval                      # versioned eval files (video lists, questions)
   eval_videos: data/raw/ucf-crime # eval video copies: <eval_videos>/<split>/<category>/<video>.mp4
   perception: data/perception     # stage-1 outputs: <model>/<split>/<video_id>/ frames/detections/tracks/windows
@@ -27,8 +27,6 @@ models:
     provider: vllm                # gemini | vllm
     name: Qwen/Qwen2.5-7B-Instruct
     base_url: http://localhost:8000/v1
-  embedding:
-    name: BAAI/bge-small-en-v1.5  # text embedding model for event captions (FAISS)
 
 indexing:
   frames_per_window: 4            # frames sent to the VLM per window
@@ -158,6 +156,45 @@ judge:                            # caption judge (anveshan.eval.judge): does a 
       price_output_per_mtok: 10.0
       price_cache_read_per_mtok: 0.10
       price_cache_write_per_mtok: 2.50
+
+index:                            # stage 4: event index in Postgres + pgvector (anveshan.index; decisions 0011-0014)
+  database:                       # docker compose (compose.yaml); password: POSTGRES_PASSWORD in .env
+    host: 127.0.0.1
+    port: 5432
+    name: anveshan
+    test_name: anveshan_test      # tests only; they skip when Postgres is not reachable
+    user: anveshan
+  default_model: bge-large        # index.models key used by build and search when none is given
+  text_template: "{who} {action}, {where}"   # the embedded text; objects, scene, phase, anomaly are columns only
+  models:                         # one entry per embedding model; vectors of different models are never compared
+    bge-large:
+      name: BAAI/bge-large-en-v1.5
+      provider: fastembed         # CPU, ONNX; fastembed's query_embed adds no prefix (checked 0.10.0), so we add it
+      dim: 1024
+      batch_size: 32
+      query_instruction: "Represent this sentence for searching relevant passages: "
+      group_min_similarity: 0.9   # link events in neighbouring windows at cosine >= this
+    qwen3-emb-0.6b:
+      name: Qwen/Qwen3-Embedding-0.6B
+      provider: openai_http       # OpenAI-compatible /v1/embeddings, started by the user in the serving env
+      base_url: http://localhost:8001/v1
+      dim: 1024
+      batch_size: 64
+      timeout_s: 60
+      query_instruction: "Instruct: Given a description of an event in CCTV footage, retrieve captions that describe it\nQuery:"
+      group_min_similarity: null  # untested for Qwen: grouping refuses to run until this is set
+  search:
+    method: flat                  # flat (exact) | ivf | hnsw
+    k: 5
+    candidate_multiplier: 4       # rows fetched per wanted result before collapsing groups (doubled until k groups)
+    ivf: {lists: 32, probes: 8}   # lists ~ sqrt(rows); probes = lists searched per query
+    hnsw: {m: 16, ef_construction: 64, ef_search: 40}
+    iterative_scan: relaxed_order # keep scanning an ANN index until LIMIT rows pass the filters (off | relaxed_order | strict_order)
+    max_scan_tuples: 20000        # iterative-scan cap (hnsw.max_scan_tuples); ivf uses ivfflat.max_probes = lists
+  keyword:                        # comparison only: Postgres full-text search (ts_rank_cd, not BM25)
+    ts_config: english
+    candidates: 100               # rows from each ranking fed to RRF
+    rrf_k: 60
 
 agent:
   max_steps: 8                    # maximum tool-call iterations per question
@@ -335,3 +372,15 @@ eval:
       overhead_fixed: 11          # vision start/end + chat template
     gemini_cost_stop_factor: 1.25 # stop before the Gemini check run if its estimate exceeds Stage 2's Gemini cost
                                   # for the same videos by more than this factor
+  retrieval:                      # stage 4: anveshan.eval.retrieval (search quality on dev; decision 0014)
+    split: dev                    # never test
+    gate_id: trk_t0.25_s0.3_e1_o10_c0.3_pva_hb1   # must equal the `gate:` block (checked); decision 0010
+    ungated_judge_run: runs/captions/metrics/judge/20261215-221502_2292bf6   # 3b dense labels (x2-v2 + Gemini)
+    gated_judge_run: runs/gate/impact/track/judge/20261215-125952_55d751a    # Gemini rows only (its qwen rows are v1)
+    ks: [1, 5, 10]
+    mrr_k: 10
+    repeat_similarity: 0.85       # a top-k slot "repeats" an earlier one at cosine >= this
+    random_shuffles: 1000         # random-ranking baseline
+    n_failures: 10
+    latency_warmup: 20
+    latency_runs: 200

@@ -1,14 +1,15 @@
 # Anveshan
 
 Anveshan is an agent that answers investigation questions over CCTV footage.
-It indexes videos into timestamped structured events (YOLO + ByteTrack, VLM captions, SQLite + FAISS) and exposes search, timeline, zoom, tracking and clipping tools to an LLM agent and as an MCP server.
+It indexes videos into timestamped structured events (YOLO + ByteTrack, VLM captions, Postgres + pgvector) and exposes search, timeline, zoom, tracking and clipping tools to an LLM agent and as an MCP server.
 The agent is compared against a plain-RAG baseline and benchmarked on the UCA dataset; models are served separately by vLLM over an OpenAI-compatible API.
 
 ## Setup
 
 ```bash
 uv sync
-cp .env.example .env   # then fill in GEMINI_API_KEY
+cp .env.example .env   # then fill in GEMINI_API_KEY, ANTHROPIC_API_KEY and POSTGRES_PASSWORD
+docker compose up -d   # Postgres + pgvector (compose.yaml); the index tests skip without it
 uv run pytest
 ```
 
@@ -90,3 +91,22 @@ Both models read the same 2 fps clips (`data/clips/model/`). Captions are cached
 - **Test split:** refused unless `--allow-test` is given.
 
 Settings are under `captioning` in `configs/default.yaml`; see `docs/decisions/0007`.
+
+### 5. Stage 4: event index and retrieval eval
+
+Needs Postgres running (`docker compose up -d`). The first build downloads the bge-large ONNX weights
+(~1.3 GB) into `data/models/embeddings/`.
+
+```bash
+uv run python -m anveshan.index build --tag gemini-3.8-flash --split dev      # one caption set, one transaction
+uv run python -m anveshan.index build --tag qwen3vl8b-fp8-x2-v2 --split dev
+uv run python -m anveshan.index search "a man breaks a car window" --tag gemini-3.8-flash [--video V] [--explain]
+uv run python -m anveshan.eval.retrieval labels      # ungated + gated judge labels; judge calls still needed
+uv run python -m anveshan.eval.retrieval judge --yes # those calls (cost estimate first)
+uv run python -m anveshan.eval.retrieval reproduce   # step 1 check against the earlier experiment
+uv run python -m anveshan.eval.retrieval eval        # everything else -> summary.md
+```
+
+Builds log to `runs/index/build/<tag>/W8_S6/<split>/<timestamp>_<git hash>/` (counts, grouping samples, a
+manifest with row checksums); the eval writes `runs/index/eval/<split>/<timestamp>_<git hash>/summary.md`.
+Settings are under `index` and `eval.retrieval`; see `docs/decisions/0011`–`0014`.

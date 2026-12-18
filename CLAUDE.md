@@ -2,7 +2,7 @@
 
 Anveshan is an agent that answers investigation questions over CCTV footage. It indexes videos into
 timestamped structured events (YOLO + ByteTrack tracking, a vision-language model for captions,
-SQLite + FAISS storage), exposes tools (search_events, get_timeline, zoom_in, track_person, cut_clip)
+Postgres + pgvector storage), exposes tools (search_events, get_timeline, zoom_in, track_person, cut_clip)
 to an LLM agent and as an MCP server, compares the agent against a plain-RAG baseline, and benchmarks
 everything on the UCA dataset. Models are served separately by vLLM in another environment and called
 over an OpenAI-compatible HTTP API.
@@ -11,7 +11,7 @@ over an OpenAI-compatible HTTP API.
 
 - `src/anveshan/config.py` — typed settings loaded from `configs/default.yaml` + `.env`
 - `src/anveshan/ingest/` — decoding, tracking, windowing
-- `src/anveshan/index/` — captioning, event schema, SQLite + FAISS storage
+- `src/anveshan/index/` — event index: Postgres + pgvector store, embeddings, grouping, search
 - `src/anveshan/tools/` — agent tools
 - `src/anveshan/agent/` — RAG baseline + agent loop
 - `src/anveshan/eval/` — question generation, harness, metrics
@@ -19,7 +19,7 @@ over an OpenAI-compatible HTTP API.
 - `src/anveshan/api/` — FastAPI backend
 - `configs/` — YAML configuration (`default.yaml`)
 - `eval/` — versioned eval files (video lists, questions)
-- `data/` — raw videos, annotations, cache, index (contents gitignored)
+- `data/` — raw videos, annotations, perception, captions, judge cache, model weights (contents gitignored; the event index lives in Postgres)
 - `scripts/` — one-off and pipeline scripts
 - `tests/` — pytest suite
 - `docs/` — design doc, prompts, decision records
@@ -31,6 +31,7 @@ over an OpenAI-compatible HTTP API.
 uv sync               # install dependencies
 uv run pytest         # run tests
 uv run ruff check     # lint
+docker compose up -d  # Postgres + pgvector for the event index (password: POSTGRES_PASSWORD in .env)
 ```
 
 ## Rules

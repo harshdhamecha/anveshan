@@ -32,16 +32,17 @@ Hard rule for the schedule: if a stage overruns by half a day, cut a stretch ite
 - Start **perception on the 90 test videos** unattended (the existing `ingest/perceive.py`, both detectors as on dev).
 
 ### Dec 17–18: Stage 4, indexing (the core of retrieval)
-**Learn:** text embeddings and cosine similarity; FAISS `IndexFlatIP` vs IVF/HNSW (at about 5k events, exact search is the right answer, and why); SQLite FTS5 + BM25; hybrid search with Reciprocal Rank Fusion; recall@k and MRR.
+**Done 2026-12-18** (decisions 0011–0014; summary `runs/index/eval/dev/20261218-095439_08e63bd/summary.md`): Postgres + pgvector replaced SQLite + FAISS; bge-large, flat search, groups for repeats; search recall@5 on described events 70.1% / 42.5% (Gemini, one video / all videos), 62.5% / 32.0% (Qwen x2-v2); the gate costs nothing measurable; keyword and hybrid add nothing.
+**Learn:** text embeddings and cosine similarity; exact (flat) vs IVF/HNSW in pgvector (at about 1k events per caption set, exact search is the right answer, and why); Postgres full-text search (not BM25); hybrid search with Reciprocal Rank Fusion; recall@k and MRR.
 **Decide:**
 - What text gets embedded (action only, or who+action+where+scene).
 - The embedding runtime. This env cannot use torch serving, so the choice is fastembed (ONNX, CPU) bge-small/bge-base, a Gemini embedding API, or vLLM `--task embed` (which competes for the GPU). Recommendation: fastembed on CPU.
 - How to merge near-duplicates across overlapping windows (reuse `is_duplicate` from `caption/consolidate.py`, or merge across windows).
 - Whether event times use the phase third or the whole window.
 - Whether to build the index from gated windows only, matching production (gate from 0010).
-**Build:** `src/anveshan/index/{embed.py, store.py, build.py, __main__.py}`. It reads `data/captions/<tag>/W8_S6/<split>/events.parquet` (from `caption/consolidate.build_tables`) and writes `data/index/<tag>/W8_S6/<split>/{events.sqlite (events, windows, videos, tracks + FTS5), faiss.index}`. Track rows come from the Stage 1 perception tables. The tag comes from config, never hard-coded (0009 is provisional).
+**Build:** `src/anveshan/index/{db.py, schema.sql, embed.py, build.py, grouping.py, search.py, __main__.py}`. It reads `data/captions/<tag>/W8_S6/<split>/events.parquet` (from `caption/consolidate.build_tables`) and writes the `videos`, `tracks`, `windows`, `events`, `event_embeddings` and `event_groups` tables in Postgres + pgvector (`compose.yaml`). Track rows come from the Stage 1 perception tables. The tag comes from config, never hard-coded (0009 is provisional).
 **Measure (Dec 18):** a retrieval-only eval on dev. Every UCA sentence is a query; a hit means a retrieved event overlaps the GT span. Report recall@1/5/10 for BM25, dense and hybrid, for each caption tag. This is the first real number on the retrieval side and tells us how much the agent has to make up for.
-**Close:** decision 0011 (index design). Concept doc `embeddings-and-hybrid-search.md`. On the evening of Dec 18, start **test-split captioning**, Qwen (about 25 min GPU) then Gemini (about $6), using the gate config.
+**Close:** decisions 0011–0014. Concept docs `embeddings-and-similarity`, `vector-indexes`, `keyword-and-hybrid-search`, `overlapping-windows-and-grouping`, `retrieval-metrics`. On the evening of Dec 18, start **test-split captioning**, Qwen (about 25 min GPU) then Gemini (about $6), using the gate config.
 
 ### Dec 19: Stage 5a, tools
 **Learn:** tool design for LLMs: typed schemas, short structured results, error messages the model can act on, output caps. Also ffmpeg keyframe-accurate cutting.
