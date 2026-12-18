@@ -61,12 +61,26 @@ embedding. Documents get no prefix.
 same axis means different things. A query vector carries its model (`QueryVector.model_id`), every SQL
 query filters on it, and the approximate indexes are per model.
 
+## Which model and which text (measured 2026-12-18)
+
+`runs/index/experiments/embeddings/dev/20261218-124249_e925b92/summary.md` compares, on the same labels:
+
+- **Qwen3-Embedding-0.6B vs bge-large:** ties everywhere, never ahead. Its query instruction mattered
+  more than the model: no instruction 65.3% vs a CCTV-specific one 63.5% (Gemini, one video), against
+  bge-large's 69.5%.
+- **Adding the scene or objects to the embedded text:** ties; scene lowers recall@1 within one video
+  (33.5% → 27.5%) because every event in a video then shares the same scene sentence.
+- **Action only:** 7–11 points worse. `who` and `where` carry real signal.
+
+Both models are **bi-encoders**: each text becomes one vector on its own. A reranker (a cross-encoder)
+reads the query and a caption together; see `reranking.md`.
+
 ## Dev numbers (gated, flat, collapse on, group rule)
 
 | Captions | Search r@5, one video | Search r@5, all videos | Random, one video / all |
 |---|---|---|---|
-| Gemini | 70.1% | 42.5% | 24.6% / 0.6% |
-| Qwen x2-v2 | 62.5% | 32.0% | 22.8% / 0.6% |
+| Gemini | 70.1% (74.9% reranked) | 42.5% (49.1% reranked) | 24.6% / 0.6% |
+| Qwen x2-v2 | 62.5% (63.3% reranked) | 32.0% (31.2% reranked) | 22.8% / 0.6% |
 
 Most misses are **generic captions**: "Vehicle driving" ties with every car caption in the video, and
 "a dark car drives away" matches cars in other videos better than the right one.

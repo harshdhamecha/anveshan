@@ -32,7 +32,7 @@ Hard rule for the schedule: if a stage overruns by half a day, cut a stretch ite
 - Start **perception on the 90 test videos** unattended (the existing `ingest/perceive.py`, both detectors as on dev).
 
 ### Dec 17–18: Stage 4, indexing (the core of retrieval)
-**Done 2026-12-18** (decisions 0011–0014; summary `runs/index/eval/dev/20261218-095439_08e63bd/summary.md`): Postgres + pgvector replaced SQLite + FAISS; bge-large, flat search, groups for repeats; search recall@5 on described events 70.1% / 42.5% (Gemini, one video / all videos), 62.5% / 32.0% (Qwen x2-v2); the gate costs nothing measurable; keyword and hybrid add nothing.
+**Done 2026-12-18** (decisions 0011–0014; summary `runs/index/eval/dev/20261218-095439_08e63bd/summary.md`): Postgres + pgvector replaced SQLite + FAISS; bge-large, flat search, groups for repeats; search recall@5 on described events 70.1% / 42.5% (Gemini, one video / all videos), 62.5% / 32.0% (Qwen x2-v2); the gate costs nothing measurable; keyword and hybrid add nothing. Follow-ups the same day (0015): Qwen3-Embedding and scene text tie with bge-large; Qwen3-Reranker-0.6B on the top 20 is on by default (Gemini 74.9% / 49.1%).
 **Learn:** text embeddings and cosine similarity; exact (flat) vs IVF/HNSW in pgvector (at about 1k events per caption set, exact search is the right answer, and why); Postgres full-text search (not BM25); hybrid search with Reciprocal Rank Fusion; recall@k and MRR.
 **Decide:**
 - What text gets embedded (action only, or who+action+where+scene).

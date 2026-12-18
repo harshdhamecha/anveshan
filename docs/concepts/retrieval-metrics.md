@@ -60,6 +60,17 @@ Within one video, random already finds a quarter, because a video has only ~30 e
 instead of events makes random even easier (42%), which is why "joined window text" looked better than it
 is.
 
+## The limit of one correct caption
+
+Only the judge's matched caption counts. Across all videos, "A car passed by." is answered correctly by
+cars in many videos, but they score as misses. Measured (Gemini, no rerank): of 96 events missed across
+videos, 48% are found when searching their own video, and in 65% the first result is from another video.
+Short queries suffer most (≤ 6 words: 16% across videos; > 10 words: 53%). **Treat the all-videos
+numbers as a lower bound** and the one-video numbers as the fairer guide.
+
+"Right window" (time-only recall) isn't the fix: within one video a random ranking already gets 55%. The
+fix is a relevance judgement of each returned caption, deferred to Stage 6's question set.
+
 ## Paired bootstrap by video
 
 Events in one video aren't independent (same camera, same captioner quirks). To compare two settings, we

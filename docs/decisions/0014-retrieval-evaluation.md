@@ -2,9 +2,13 @@
 
 - **Date:** 2026-12-18
 - **Status:** Accepted and applied: `src/anveshan/eval/retrieval.py`, `eval.retrieval` in
-  `configs/default.yaml`.
-- **Spec:** `docs/prompts/stage4-indexing-prompt.md`. Results:
-  `runs/index/eval/dev/20261218-095439_08e63bd/summary.md`. Explainer: `docs/concepts/retrieval-metrics.md`.
+  `configs/default.yaml`. Updated 2026-12-18: the default setting is reranked (0015); follow-up
+  experiments in `src/anveshan/eval/retrieval_experiments.py`.
+- **Spec:** `docs/prompts/stage4-indexing-prompt.md`. Results: with reranking
+  `runs/index/eval/dev/20261218-130518_e925b92/summary.md`; before reranking
+  `runs/index/eval/dev/20261218-095439_08e63bd/summary.md`; where misses come from
+  `runs/index/experiments/diagnostics/dev/20261218-124719_e925b92/summary.md`. Explainer:
+  `docs/concepts/retrieval-metrics.md`.
 
 ## Context
 
@@ -42,8 +46,13 @@ describe it and which caption (`matched_event`).
 
 | Captions | Search r@5 one video / all | End-to-end r@5 one video / all |
 |---|---|---|
-| Gemini | **70.1% / 42.5%** | 49.0% / 29.7% |
-| Qwen x2-v2 | **62.5% / 32.0%** | 33.5% / 17.2% |
+| Gemini, reranked (default since 0015) | **74.9% / 49.1%** | 52.3% / 34.3% |
+| Gemini, no rerank | 70.1% / 42.5% | 49.0% / 29.7% |
+| Qwen x2-v2, reranked | **63.3% / 31.2%** | 33.9% / 16.7% |
+| Qwen x2-v2, no rerank | 62.5% / 32.0% | 33.5% / 17.2% |
+
+The bullets below are from the no-rerank run; with reranking the conclusions hold (gate: all ties;
+keyword 17–35 and hybrid 6–16 points behind; collapse and joined text: ties).
 
 - **Gate cost:** every gated − ungated interval includes 0 (largest: Gemini end-to-end −1.7 points
   [−3.8, 0.0]).
@@ -52,6 +61,25 @@ describe it and which caption (`matched_event`).
 - **Joined window text:** +5 to +8 points within one video (significant for Qwen only), but on an
   easier task (random r@5 42% for windows vs 25% for events).
 
+## What the single-caption rule misses (diagnostics, 2026-12-18)
+
+Only the judge's one matched caption (and its repeats at the right time) is correct. Measured on the
+no-rerank default:
+
+- Of 96 described Gemini events missed in the top 5 across all videos, **48% are in the top 5 when
+  searching their own video**, and in **65%** the first result is from another video, often a genuinely
+  matching caption ("A car passed by." matches cars in many videos).
+- Of 50 one-video misses, **42%** have a top-5 result from the right moment, i.e. another caption of it.
+- Short queries suffer most: Gemini across all videos, r@5 is 16% for ≤ 6 words and 53% for > 10 words.
+- In the reranked run's failure sample, 4 of 10 misses are other correct answers.
+
+So **the all-videos numbers are a lower bound**, and within-one-video numbers are the fairer guide. A
+relevance-judged top 5 (the judge rates each returned caption) would fix this for about $3. It was
+deferred: within one video, the case the agent will mostly use, the rule is roughly fair, and Stage 6's
+question set will test relevance more realistically. UCA sentences are also annotators' descriptions,
+not investigators' questions; in this design the agent writes the search query, so query style is a
+Stage 5/6 question.
+
 ## Alternatives considered
 
 - **IoU-based scores:** they measure the time span an answer gives, which belongs to the agent stage.
@@ -59,6 +87,10 @@ describe it and which caption (`matched_event`).
   investigator it's the right moment. Group adds 1.8–2.4 points over strict.
 - **Recall over all events as the headline:** mixes caption and search quality; it's reported as
   end-to-end instead.
+- **"Right window" (time-only) as the headline:** too easy. Within one video a random ranking already
+  gets 55% (vs 25% for the group rule), so it can't separate a good ranking from a lucky one. It stays as
+  a reported score.
+- **Relevance-judged top 5 now:** deferred (above).
 
 ## Consequences
 

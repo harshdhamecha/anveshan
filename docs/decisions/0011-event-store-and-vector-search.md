@@ -36,6 +36,9 @@ neighbours, then filtering them in SQLite and hoping enough survive.
     order is that method's own ANN index. HNSW indexes cosine distance (`<=>`), IVF inner product
     (`<#>`): on unit vectors they rank identically, and a query can only reach its own method's index.
   - Filtered ANN queries use pgvector's iterative scan (`relaxed_order`), and results are re-sorted.
+- **A reranking stage follows the vector search** (added 2026-12-18, decision 0015): the top 20 raw
+  candidates are rescored by a cross-encoder before repeats are collapsed. Search stays one call:
+  `search(..., reranker=..., query_text=...)`.
 
 ## Results (dev, 2 caption sets, ~1,000 events each)
 
@@ -66,4 +69,5 @@ At this size every method is fast enough; flat is the only one that is exact, so
   matters to the agent. Re-check the share of flat's top 10 then, since 96.6–98.0% is measured on ~1,000
   vectors.
 - The ANN indexes are rebuilt on every build (IVF's clusters are fitted to the rows present).
+- Reranker scores live in a `rerank_cache` table next to the embedding cache, so reruns call no model.
 - Production on test: the gate runs before captioning, so every stored window has `gate_kept = true`.
