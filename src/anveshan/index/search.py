@@ -21,6 +21,9 @@ Collapse: each group (repeats of one event across overlapping windows, see anves
 shown once, as its best-scoring event with that event's own window. Collapsing happens before cutting
 to k, so the caller still gets k different results when that many exist.
 
+Reranking (decision 0015): with a reranker, the top index.rerank.top_n raw candidates are rescored by a
+cross-encoder before collapsing (anveshan.index.rerank).
+
 Keyword and hybrid (comparison only): Postgres full-text search, matching ANY query word, ranked by
 ts_rank_cd (term frequency and proximity; no IDF, so this is not BM25), and reciprocal-rank fusion of
 the keyword and flat vector rankings.
@@ -50,6 +53,7 @@ class Hit:
     score: float  # cosine similarity (vector), ts_rank_cd (keyword) or RRF score (hybrid)
     group_id: str | None
     n_collapsed: int = 0  # other events of this hit's group that match the filters (shown once, as this hit)
+    rerank_score: float | None = None  # cross-encoder relevance when reranked (anveshan.index.rerank), else None
 
 
 # ---------------------------------------------------------------- SQL pieces
@@ -211,17 +215,32 @@ def _with_group_counts(conn, s: Settings, hits: list[Hit], model_id: str, where:
 
 def search(conn, s: Settings, qv: QueryVector, *, caption_tag: str, video_id: str | None = None,
            t_range: tuple[float, float] | None = None, window_set: WindowSet = "gated", k: int | None = None,
-           collapse: bool = True, method: str | None = None, model_id: str | None = None) -> list[Hit]:
-    """Vector search: the top k events (or groups, with collapse) for a query vector."""
+           collapse: bool = True, method: str | None = None, model_id: str | None = None,
+           reranker=None, query_text: str | None = None) -> list[Hit]:
+    """Vector search: the top k events (or groups, with collapse) for a query vector.
+
+    With a reranker (anveshan.index.rerank.Reranker), the first index.rerank.top_n raw candidates are
+    rescored by it from `query_text` (the same text the query vector was made from) before collapsing."""
     k = k or s.index.search.k
+    if reranker is not None and not query_text:
+        raise ValueError("reranking needs query_text")
+    top_n = s.index.rerank.top_n if reranker is not None else 0
     kw = {"caption_tag": caption_tag, "video_id": video_id, "t_range": t_range, "window_set": window_set,
           "method": method, "model_id": model_id}
+
+    def ordered(cands: list[Hit]) -> list[Hit]:
+        if reranker is None:
+            return cands
+        from anveshan.index.rerank import rerank_hits
+
+        return rerank_hits(cands, reranker.score(query_text, [h.text for h in cands[:top_n]]), top_n)
+
     if not collapse:
-        return vector_candidates(conn, s, qv, k, **kw)
-    n = k * s.index.search.candidate_multiplier
+        return ordered(vector_candidates(conn, s, qv, max(k, top_n), **kw))[:k]
+    n = max(k * s.index.search.candidate_multiplier, top_n)
     while True:
         cands = vector_candidates(conn, s, qv, n, **kw)
-        out = collapse_hits(cands, k)
+        out = collapse_hits(ordered(cands), k)  # reranker scores are cached, so a second pass is free
         if len(out) == k or len(cands) < n:
             break
         n *= 2

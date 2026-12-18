@@ -209,7 +209,7 @@ def load_groups(conn, model_id: str, window_set: str, tag: str) -> dict[str, str
 
 
 def run_setting(conn, s: Settings, emb, labels: dict[str, Label], tag: str, *, scope: str, window_set: str,
-                collapse: bool, method: str = "flat", k: int = 10) -> list[Outcome]:
+                collapse: bool, method: str = "flat", k: int = 10, reranker=None) -> list[Outcome]:
     """Every event's query through the real search functions; scope: video (its own video) | all.
     method: flat | ivf | hnsw (vector search) | keyword | hybrid."""
     groups = load_groups(conn, emb.model_id, window_set, tag)
@@ -224,7 +224,8 @@ def run_setting(conn, s: Settings, emb, labels: dict[str, Label], tag: str, *, s
         elif method == "hybrid":
             hits = S.search_hybrid(conn, s, lab.sentence, qv, caption_tag=tag, k=k, collapse=collapse, **f)
         else:
-            hits = S.search(conn, s, qv, caption_tag=tag, k=k, collapse=collapse, method=method, **f)
+            hits = S.search(conn, s, qv, caption_tag=tag, k=k, collapse=collapse, method=method,
+                            reranker=reranker, query_text=lab.sentence, **f)
         out.append(outcome(lab, hits, groups, mo))
     return out
 
@@ -571,7 +572,7 @@ def failure_cases(outs: list[Outcome], pool: Pool, labels: dict[str, Label], n: 
                     "correct": f"{lab.matched_key.split('|')[2]} w{lab.matched_key.split('|')[3]}: "
                                f"{text[lab.matched_key]}",
                     "rank_group": o.rank_group, "rank_strict": o.rank_strict,
-                    "top3": [f"{h.score:.3f} {h.video_id} {h.start_s:g}–{h.end_s:g} s: {h.text}" for h in o.hits[:3]]})
+                    "top3": [(f"rerank {h.rerank_score:.3f}, " if h.rerank_score is not None else "") + f"cosine {h.score:.3f} {h.video_id} {h.start_s:g}–{h.end_s:g} s: {h.text}" for h in o.hits[:3]]})
     return out
 
 
@@ -592,6 +593,9 @@ def cmd_eval(s: Settings, args) -> int:
     labels["gated"] = gat
     conn = db.connect(s)
     emb = CachedEmbedder(make_embedder(s), conn)
+    from anveshan.index.rerank import default_reranker
+
+    reranker = default_reranker(s, conn, args.rerank)  # the default setting reranks when index.rerank is on
     tags = model_tags(s)
     K = max(max(r.ks), r.mrr_k)
     outs: dict[tuple, list[Outcome]] = {}
@@ -606,13 +610,15 @@ def cmd_eval(s: Settings, args) -> int:
                                                  min_overlap_s=cm.min_overlap_s)
             else:
                 method = variant if variant in ("keyword", "hybrid") else "flat"
-                outs[key] = run_setting(conn, s, emb, labels[ws][m], tags[m], method=method, **kw)
+                rr = reranker if variant in ("default", "collapse_off") else None
+                outs[key] = run_setting(conn, s, emb, labels[ws][m], tags[m], method=method, reranker=rr, **kw)
             log.info("%s %s %s %s done", *key)
         return outs[key]
 
     # step 2: main table (+ random baseline), and step 3 comparisons on the gated default
     rows = []
-    variants = ["default", "keyword", "hybrid", "collapse_off", "joined_text"]
+    variants = ["default"] + (["no_rerank"] if reranker is not None else []) + [
+        "keyword", "hybrid", "collapse_off", "joined_text"]
     for m in MODELS:
         for scope in ("video", "all"):
             for ws in ("gated", "all"):
@@ -686,7 +692,7 @@ def cmd_eval(s: Settings, args) -> int:
         "caption_tags": tags, "search": s.index.search.model_dump(), "keyword": s.index.keyword.model_dump(),
         "eval": r.model_dump(mode="json"), "seed": cm.seed, "bootstrap_resamples": n,
     }, run / "manifest.json")
-    (run / "summary.md").write_text(summary_md(s, res, boot_df, ann, rep, fails, labels, tags))
+    (run / "summary.md").write_text(summary_md(s, res, boot_df, ann, rep, fails, labels, tags, reranker))
     print(f"run: {run}")
     return 0
 
@@ -700,7 +706,7 @@ def _get(res: pl.DataFrame, **f) -> dict:
     return d.row(0, named=True)
 
 
-def summary_md(s, res, boot_df, ann, rep, fails, labels, tags) -> str:
+def summary_md(s, res, boot_df, ann, rep, fails, labels, tags, reranker=None) -> str:
     r = s.eval.retrieval
     g = lambda m, sc, ws="gated", v="default", c="group": _get(
         res, model=m, scope=sc, window_set=ws, variant=v, criterion=c)
@@ -713,7 +719,10 @@ def summary_md(s, res, boot_df, ann, rep, fails, labels, tags) -> str:
                  f"one video and **{pct(a['search_r@5'])}** across all 32 videos; end to end, counting undescribed "
                  f"events as misses, {pct(v['e2e_r@5'])} and {pct(a['e2e_r@5'])} of all 239.")
         L.append("")
-    L += [("Default: gated windows (decision 0010), `bge-large`, flat (exact) search, collapse on, `group` rule "
+    rr_text = (f"reranked by `{reranker.model_id}` (top {s.index.rerank.top_n}; decision 0015), "
+               if reranker is not None else "no reranking, ")
+    L += [("Default: gated windows (decision 0010), `bge-large`, flat (exact) search, " + rr_text +
+           "collapse on, `group` rule "
           "(the returned event is in the matched caption's group and its window overlaps the event by "
           f">= min(1 s, duration)). Random = expected score of a random ranking of the same candidates "
           f"({r.random_shuffles} shuffles). 95% intervals: paired bootstrap over videos; a `tie` interval includes 0."),
@@ -743,12 +752,14 @@ def summary_md(s, res, boot_df, ann, rep, fails, labels, tags) -> str:
     for b in boot_df.filter(pl.col("comparison") == "gated − ungated").iter_rows(named=True):
         L.append(f"| {b['model']} | {SCOPE_NAME[b['scope']]} | {b['metric']} | {ci_text(b)} |")
     L += ["", "## Comparisons against the default (gated, search r@5, group rule)", "",
-          "| Captions | Scope | Default | Keyword | Hybrid (RRF) | Collapse off | Joined window text |",
-          "|---|---|---|---|---|---|---|"]
+          "| Captions | Scope | Default | " + ("No rerank | " if reranker is not None else "")
+          + "Keyword | Hybrid (RRF) | Collapse off | Joined window text |",
+          "|---|---|---|---|---|---|---|" + ("---|" if reranker is not None else "")]
+    comp = (["no_rerank"] if reranker is not None else []) + ["keyword", "hybrid", "collapse_off", "joined_text"]
     for m in MODELS:
         for sc in ("video", "all"):
             cells = []
-            for v in ("keyword", "hybrid", "collapse_off", "joined_text"):
+            for v in comp:
                 b = _get(boot_df, model=m, scope=sc, comparison=f"{v} − default")
                 cells.append(f"{pct(g(m, sc, v=v)['search_r@5'])} ({ci_text(b)})")
             L.append(f"| {m} | {SCOPE_NAME[sc]} | {pct(g(m, sc)['search_r@5'])} | " + " | ".join(cells) + " |")
@@ -760,10 +771,10 @@ def summary_md(s, res, boot_df, ann, rep, fails, labels, tags) -> str:
                      f"{pct(g(m, sc, v='joined_text')['random_group_search_r@5'])} |")
     L += ["", ("Keyword = Postgres full-text search matching any query word, ranked by `ts_rank_cd` (term frequency "
           "and proximity, no IDF): **not BM25**. Hybrid = reciprocal-rank fusion (k = "
-          f"{s.index.keyword.rrf_k}) of the keyword and flat vector rankings ({s.index.keyword.candidates} each). "
+          f"{s.index.keyword.rrf_k}) of the keyword and flat vector rankings ({s.index.keyword.candidates} each); keyword and hybrid are not reranked. "
           "Joined window text = one vector per kept window from its events' texts joined, a hit if the window "
-          "contains the matched caption (in memory, no schema change). Its candidates are windows, not events, so its random baseline differs: see the table below. Qwen3-Embedding was "
-          "not run: its server was not started."), "",
+          "contains the matched caption (in memory, no schema change). Its candidates are windows, not events, so its random baseline differs: see the table below. "
+          "Embedding models, embedded text and rerankers are compared in runs/index/experiments/ (decisions 0012, 0015)."), "",
           "## IVF and HNSW (gated, raw top 10 vs flat)", "",
           ("| Captions | Scope | Method | Share of flat's top 10 | Queries short of 10 rows (iterative scan off → on) "
           "| Fewest rows (off → on) | p50 / p99 ms |"), "|---|---|---|---|---|---|---|"]
@@ -808,7 +819,9 @@ def main(argv=None) -> int:
     j = sub.add_parser("judge")
     j.add_argument("--yes", action="store_true")
     sub.add_parser("reproduce")
-    sub.add_parser("eval")
+    e = sub.add_parser("eval")
+    e.add_argument("--rerank", action=argparse.BooleanOptionalAction, default=None,
+                   help="rerank the default setting (default: index.rerank.enabled); needs the reranker server")
     args = ap.parse_args(argv)
     s = load_settings()
     return {"labels": cmd_labels, "judge": cmd_judge, "reproduce": cmd_reproduce, "eval": cmd_eval}[args.cmd](s, args)

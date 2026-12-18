@@ -373,6 +373,34 @@ class KeywordSettings(BaseModel):
     rrf_k: int = Field(60, ge=1)
 
 
+class RerankModelSettings(BaseModel):
+    name: str  # model id as served
+    base_url: str  # OpenAI-compatible root, e.g. http://localhost:8002/v1 (vLLM /score lives under it)
+    format: Literal["qwen3", "plain"]  # qwen3: the yes/no prompt with an instruction; plain: (query, doc) pair
+    instruction: str | None = None  # format qwen3 only
+    batch_size: int = Field(64, ge=1)
+    timeout_s: float = Field(60.0, gt=0)
+
+    @model_validator(mode="after")
+    def _instruction(self) -> "RerankModelSettings":
+        if self.format == "qwen3" and not self.instruction:
+            raise ValueError(f"reranker {self.name}: format qwen3 needs an instruction")
+        return self
+
+
+class RerankSettings(BaseModel):
+    enabled: bool = False
+    model: str
+    top_n: int = Field(20, ge=1)
+    models: dict[str, RerankModelSettings]
+
+    @model_validator(mode="after")
+    def _known(self) -> "RerankSettings":
+        if self.model not in self.models:
+            raise ValueError(f"index.rerank.model {self.model!r} is not in index.rerank.models")
+        return self
+
+
 class IndexSettings(BaseModel):
     database: DatabaseSettings
     default_model: str
@@ -380,6 +408,7 @@ class IndexSettings(BaseModel):
     models: dict[str, EmbeddingModelSettings]
     search: SearchSettings
     keyword: KeywordSettings = Field(default_factory=KeywordSettings)
+    rerank: RerankSettings | None = None
 
     @model_validator(mode="after")
     def _default_known(self) -> "IndexSettings":
@@ -662,6 +691,17 @@ class RetrievalSettings(BaseModel):
         return v if v.is_absolute() else ROOT / v
 
 
+class RetrievalExperimentsSettings(BaseModel):
+    """Stage 4 follow-up experiments (anveshan.eval.retrieval_experiments)."""
+
+    text_variants: dict[str, str]  # name -> template over who, action, where, objects, scene
+    query_instructions: dict[str, dict[str, str]] = Field(default_factory=dict)  # model -> name -> instruction
+    rerank_instructions: dict[str, str] = Field(default_factory=dict)  # name -> instruction (format qwen3)
+    rerank_top_n: list[int] = Field(default_factory=lambda: [20, 50])
+    ceiling_ks: list[int] = Field(default_factory=lambda: [5, 10, 20, 50])
+    query_length_buckets: list[int] = Field(default_factory=lambda: [6, 10])
+
+
 class EvalSettings(BaseModel):
     # Only the keys used by typed code are modelled; eval.selection etc. are read by scripts.
     gate_eval: GateEvalSettings | None = None
@@ -672,6 +712,7 @@ class EvalSettings(BaseModel):
     track_gate: TrackGateSettings | None = None
     qwen_tuning: QwenTuningSettings | None = None
     retrieval: RetrievalSettings | None = None
+    retrieval_experiments: RetrievalExperimentsSettings | None = None
 
 
 # ---------------------------------------------------------------- root

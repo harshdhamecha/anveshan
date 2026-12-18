@@ -101,3 +101,11 @@ CREATE TABLE IF NOT EXISTS embedding_cache (
     embedding    vector NOT NULL,
     PRIMARY KEY (model_id, kind, text_sha256)
 );
+
+-- Reranker score cache (anveshan.index.rerank): one score per (model, hash of the exact two texts sent).
+CREATE TABLE IF NOT EXISTS rerank_cache (
+    model_id      text NOT NULL,
+    input_sha256  text NOT NULL,
+    score         double precision NOT NULL,
+    PRIMARY KEY (model_id, input_sha256)
+);

@@ -4,6 +4,7 @@
     uv run python -m anveshan.index build --tag gemini-3.8-flash --split dev [--models bge-large ...]
     uv run python -m anveshan.index search "a man breaks a car window" --tag gemini-3.8-flash [--video V]
         [--from 10 --to 60] [--all-windows] [--no-collapse] [--method flat|ivf|hnsw|keyword|hybrid] [-k 5] [--explain]
+        [--rerank | --no-rerank]   # default index.rerank.enabled; needs the reranker server (anveshan.index.rerank)
 
 `build` writes runs/index/build/<tag>/<grid>/<split>/<ts_git>/: manifest.json, counts.json and
 grouping_<model>.md (10 random links and the 5 longest groups per window set).
@@ -101,15 +102,21 @@ def cmd_search(s, args) -> int:
             hits = srch.search_hybrid(conn, s, args.query, qv, caption_tag=args.tag, k=k,
                                       collapse=not args.no_collapse, **filt)
         else:
+            from anveshan.index.rerank import default_reranker
+
+            reranker = default_reranker(s, conn, args.rerank)
             hits = srch.search(conn, s, qv, caption_tag=args.tag, k=k, collapse=not args.no_collapse,
-                               method=method, **filt)
+                               method=method, reranker=reranker, query_text=args.query, **filt)
+            if reranker is not None:
+                method = f"{method} + rerank {reranker.model_id} top {s.index.rerank.top_n}"
             if args.explain:
                 print(srch.explain(conn, s, qv, caption_tag=args.tag, method=method,
                                    k=k * s.index.search.candidate_multiplier, **filt), "\n")
     print(f"{method} | {args.tag} | {model} | {filt['window_set']} | collapse {'off' if args.no_collapse else 'on'}")
     for i, h in enumerate(hits, 1):
         rep = f" (+{h.n_collapsed} repeats)" if h.n_collapsed else ""
-        print(f"{i}. {h.score:.3f}  {h.video_id} {h.start_s:g}-{h.end_s:g}s  {h.text}{rep}")
+        rr = f" rerank {h.rerank_score:.3f}" if h.rerank_score is not None else ""
+        print(f"{i}. {h.score:.3f}{rr}  {h.video_id} {h.start_s:g}-{h.end_s:g}s  {h.text}{rep}")
     return 0
 
 
@@ -142,11 +149,18 @@ def main(argv=None) -> int:
     q.add_argument("--method", choices=["flat", "ivf", "hnsw", "keyword", "hybrid"])
     q.add_argument("-k", type=int)
     q.add_argument("--explain", action="store_true", help="print the query plan (vector methods)")
+    q.add_argument("--rerank", action=argparse.BooleanOptionalAction, default=None,
+                   help="rescore the top index.rerank.top_n with the reranker (default: index.rerank.enabled)")
     args = ap.parse_args(argv)
     s = load_settings()
     if s.index is None:
         raise SystemExit("no `index:` section in the config")
-    return {"build": cmd_build, "search": cmd_search}[args.cmd](s, args)
+    from anveshan.index.rerank import RerankerUnavailable
+
+    try:
+        return {"build": cmd_build, "search": cmd_search}[args.cmd](s, args)
+    except RerankerUnavailable as e:
+        raise SystemExit(str(e)) from None
 
 
 if __name__ == "__main__":
