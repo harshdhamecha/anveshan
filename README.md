@@ -104,9 +104,26 @@ uv run python -m anveshan.index search "a man breaks a car window" --tag gemini-
 uv run python -m anveshan.eval.retrieval labels      # ungated + gated judge labels; judge calls still needed
 uv run python -m anveshan.eval.retrieval judge --yes # those calls (cost estimate first)
 uv run python -m anveshan.eval.retrieval reproduce   # step 1 check against the earlier experiment
-uv run python -m anveshan.eval.retrieval eval        # everything else -> summary.md
+uv run python -m anveshan.eval.retrieval eval        # everything else -> summary.md (--no-rerank to skip the reranker)
+uv run python -m anveshan.eval.retrieval_experiments embeddings   # embedding model x embedded text x query instruction
+uv run python -m anveshan.eval.retrieval_experiments rerankers    # first stage x reranker x top N x instruction
+uv run python -m anveshan.eval.retrieval_experiments diagnostics  # where the misses come from
 ```
+
+**Reranker (on by default, `index.rerank`; decision 0015).** Search and the eval rescore the top 20 with
+Qwen3-Reranker-0.6B, served from the serving environment (not added to `serving/serve.sh`):
+
+```bash
+vllm serve Qwen/Qwen3-Reranker-0.6B --runner pooling --port 8002 --max-model-len 1024 --kv-cache-memory 200000000 \
+    --hf-overrides '{"architectures":["Qwen3ForSequenceClassification"],"classifier_from_token":["no","yes"],"is_original_qwen3_reranker":true}'
+```
+
+It takes ~2.2 GB of GPU memory and doesn't start alongside `serve.sh vl8b` as configured (0015). Without
+it, pass `--no-rerank` to `anveshan.index search` / `anveshan.eval.retrieval eval`, or set
+`index.rerank.enabled: false`. The `rerankers` experiment also needs bge-reranker-v2-m3 on port 8003, and
+`embeddings` needs Qwen3-Embedding on port 8001, unless their scores and vectors are already cached.
 
 Builds log to `runs/index/build/<tag>/W8_S6/<split>/<timestamp>_<git hash>/` (counts, grouping samples, a
 manifest with row checksums); the eval writes `runs/index/eval/<split>/<timestamp>_<git hash>/summary.md`.
-Settings are under `index` and `eval.retrieval`; see `docs/decisions/0011`–`0014`.
+Experiments write to `runs/index/experiments/<command>/<split>/<timestamp>_<git hash>/`. Settings are under
+`index`, `eval.retrieval` and `eval.retrieval_experiments`; see `docs/decisions/0011`–`0015`.

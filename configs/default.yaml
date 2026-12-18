@@ -181,7 +181,7 @@ index:                            # stage 4: event index in Postgres + pgvector 
       dim: 1024
       batch_size: 64
       timeout_s: 60
-      query_instruction: "Instruct: Given a description of an event in CCTV footage, retrieve captions that describe it\nQuery:"
+      query_instruction: ""        # none: best of 3 tried on dev (the CCTV-specific one was worst; decision 0012)
       group_min_similarity: null  # untested for Qwen: grouping refuses to run until this is set
   search:
     method: flat                  # flat (exact) | ivf | hnsw
@@ -195,6 +195,24 @@ index:                            # stage 4: event index in Postgres + pgvector 
     ts_config: english
     candidates: 100               # rows from each ranking fed to RRF
     rrf_k: 60
+  rerank:                         # second stage: a cross-encoder rescores the vector search's top_n (decision 0015)
+    enabled: true                 # default for search, the CLI and the eval; --no-rerank turns it off per command
+    model: qwen3-reranker         # key in rerank.models
+    top_n: 20                     # raw (uncollapsed) candidates rescored; 20 beat 50 on dev
+    models:                       # served by vLLM over HTTP (/v1/score), started in the serving env
+      qwen3-reranker:
+        name: Qwen/Qwen3-Reranker-0.6B
+        base_url: http://localhost:8002/v1
+        format: qwen3             # Qwen3-Reranker's yes/no prompt (system + <Instruct>/<Query>/<Document>)
+        instruction: "Given a web search query, retrieve relevant passages that answer the query"  # model's default; beat a CCTV-specific one
+        batch_size: 64
+        timeout_s: 60
+      bge-reranker-v2-m3:
+        name: BAAI/bge-reranker-v2-m3
+        base_url: http://localhost:8003/v1
+        format: plain             # (query, caption) pair, no template
+        batch_size: 64
+        timeout_s: 60
 
 agent:
   max_steps: 8                    # maximum tool-call iterations per question
@@ -384,3 +402,21 @@ eval:
     n_failures: 10
     latency_warmup: 20
     latency_runs: 200
+  retrieval_experiments:          # stage 4 follow-ups: anveshan.eval.retrieval_experiments (decisions 0012, 0015)
+    text_variants:                # embedded-text templates compared (fields: who, action, where, objects, scene)
+      who_action_where: "{who} {action}, {where}"
+      plus_scene: "{who} {action}, {where}. Scene: {scene}"
+      plus_objects_scene: "{who} {action}, {where}. Objects: {objects}. Scene: {scene}"
+      action_only: "{action}"
+    query_instructions:           # extra query instructions tried per embedding model (the configured one is always run)
+      qwen3-emb-0.6b:
+        none: ""
+        web_search: "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
+        cctv_caption: "Instruct: Given a description of an event in CCTV footage, retrieve captions that describe it\nQuery:"
+        surveillance_moment: "Instruct: Given a description of what happens in a surveillance video, retrieve the caption of the moment it describes\nQuery:"
+    rerank_instructions:          # instructions tried for rerankers with format qwen3
+      default: "Given a web search query, retrieve relevant passages that answer the query"
+      cctv: "Given a description of an event in CCTV footage, judge whether the caption describes that event"
+    rerank_top_n: [20, 50]
+    ceiling_ks: [5, 10, 20, 50]   # recall@k of the first stage: what a reranker of the top k could reach
+    query_length_buckets: [6, 10] # words: <= 6, 7-10, > 10
