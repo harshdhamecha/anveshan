@@ -3,8 +3,8 @@
 Loads configs/default.yaml and .env into a single Pydantic settings object.
 
 Implemented sections: paths, perception, windows, gate (stage 1), captioning (stage 2), judge (stage 3a),
-eval.gate_eval, eval.judge_select, eval.caption_metrics, eval.gate_impact. The other sections (vllm, models,
-indexing, agent, eval) are still stubs and are ignored when loading; they will be filled in by the
+eval.gate_eval, eval.judge_select, eval.caption_metrics, eval.gate_impact, index (stage 4), eval.retrieval.
+The other sections (vllm, models, indexing, agent) are still stubs and are ignored when loading; they will be filled in by the
 stages that use them.
 
 Precedence (highest first): explicit kwargs, environment variables, .env, YAML. Environment overrides
@@ -38,7 +38,6 @@ class PathsSettings(BaseModel):
     raw_videos: Path
     annotations: Path
     cache: Path
-    index: Path
     eval: Path
     eval_videos: Path
     perception: Path
@@ -47,6 +46,7 @@ class PathsSettings(BaseModel):
     clips: Path = Path("data/clips")
     captions: Path = Path("data/captions")
     judge: Path = Path("data/judge")
+    embedding_models: Path = Path("data/models/embeddings")
 
     @field_validator("*")
     @classmethod
@@ -313,6 +313,81 @@ class JudgeSettings(BaseModel):
         raise KeyError(f"no judge {key!r} in judge.models")
 
 
+# ---------------------------------------------------------------- event index (stage 4)
+
+
+class DatabaseSettings(BaseModel):
+    """Postgres connection; the password is Settings.postgres_password (.env), never in YAML."""
+
+    host: str = "127.0.0.1"
+    port: int = Field(5432, gt=0)
+    name: str
+    test_name: str
+    user: str
+
+
+class EmbeddingModelSettings(BaseModel):
+    name: str  # model id for the provider
+    provider: Literal["fastembed", "openai_http"]
+    dim: int = Field(gt=0)
+    batch_size: int = Field(32, ge=1)
+    query_instruction: str = ""  # prepended to queries once, by our code; documents get none
+    group_min_similarity: float | None = Field(None, gt=0, le=1)  # None: grouping refuses to run
+    base_url: str | None = None  # openai_http only
+    timeout_s: float = Field(60.0, gt=0)
+
+    @model_validator(mode="after")
+    def _url(self) -> "EmbeddingModelSettings":
+        if self.provider == "openai_http" and not self.base_url:
+            raise ValueError(f"embedding model {self.name}: provider openai_http needs base_url")
+        return self
+
+
+class IvfSettings(BaseModel):
+    lists: int = Field(gt=0)
+    probes: int = Field(gt=0)
+
+
+class HnswSettings(BaseModel):
+    m: int = Field(gt=1)
+    ef_construction: int = Field(gt=0)
+    ef_search: int = Field(gt=0)
+
+
+SearchMethod = Literal["flat", "ivf", "hnsw"]
+
+
+class SearchSettings(BaseModel):
+    method: SearchMethod = "flat"
+    k: int = Field(5, ge=1)
+    candidate_multiplier: int = Field(4, ge=1)
+    ivf: IvfSettings
+    hnsw: HnswSettings
+    iterative_scan: Literal["off", "relaxed_order", "strict_order"] = "relaxed_order"
+    max_scan_tuples: int = Field(20000, gt=0)
+
+
+class KeywordSettings(BaseModel):
+    ts_config: str = "english"
+    candidates: int = Field(100, ge=1)
+    rrf_k: int = Field(60, ge=1)
+
+
+class IndexSettings(BaseModel):
+    database: DatabaseSettings
+    default_model: str
+    text_template: str
+    models: dict[str, EmbeddingModelSettings]
+    search: SearchSettings
+    keyword: KeywordSettings = Field(default_factory=KeywordSettings)
+
+    @model_validator(mode="after")
+    def _default_known(self) -> "IndexSettings":
+        if self.default_model not in self.models:
+            raise ValueError(f"index.default_model {self.default_model!r} is not in index.models")
+        return self
+
+
 # ---------------------------------------------------------------- not implemented yet (stubs)
 
 
@@ -566,6 +641,27 @@ class QwenTuningSettings(BaseModel):
         return v if v.is_absolute() else ROOT / v
 
 
+class RetrievalSettings(BaseModel):
+    """Stage 4: search quality on dev (anveshan.eval.retrieval)."""
+
+    split: Literal["dev"] = "dev"
+    gate_id: str
+    ungated_judge_run: Path
+    gated_judge_run: Path
+    ks: list[int] = Field(default_factory=lambda: [1, 5, 10])
+    mrr_k: int = Field(10, ge=1)
+    repeat_similarity: float = Field(0.85, gt=0, le=1)
+    random_shuffles: int = Field(1000, ge=1)
+    n_failures: int = Field(10, ge=0)
+    latency_warmup: int = Field(20, ge=0)
+    latency_runs: int = Field(200, ge=1)
+
+    @field_validator("ungated_judge_run", "gated_judge_run")
+    @classmethod
+    def _absolute(cls, v: Path) -> Path:
+        return v if v.is_absolute() else ROOT / v
+
+
 class EvalSettings(BaseModel):
     # Only the keys used by typed code are modelled; eval.selection etc. are read by scripts.
     gate_eval: GateEvalSettings | None = None
@@ -575,6 +671,7 @@ class EvalSettings(BaseModel):
     gate_impact_track: GateImpactSettings | None = None  # Stage 1c Part D: same schema, track-gate shortlist
     track_gate: TrackGateSettings | None = None
     qwen_tuning: QwenTuningSettings | None = None
+    retrieval: RetrievalSettings | None = None
 
 
 # ---------------------------------------------------------------- root
@@ -588,9 +685,11 @@ class Settings(BaseSettings):
     eval: EvalSettings = Field(default_factory=EvalSettings)
     captioning: CaptioningSettings | None = None
     judge: JudgeSettings | None = None
+    index: IndexSettings | None = None
     # From .env (no prefix). SecretStr keeps them out of reprs and logs.
     gemini_api_key: SecretStr | None = Field(None, validation_alias="GEMINI_API_KEY")
     anthropic_api_key: SecretStr | None = Field(None, validation_alias="ANTHROPIC_API_KEY")
+    postgres_password: SecretStr | None = Field(None, validation_alias="POSTGRES_PASSWORD")
 
     model_config = SettingsConfigDict(
         yaml_file=DEFAULT_CONFIG,
