@@ -112,3 +112,15 @@ def test_bootstrap_tie_and_difference():
     assert r["diff"] == 1.0 and not r["tie"]
     same = R.boot(a, a, "group", 5, "search", 200, 0)
     assert same["diff"] == 0.0 and same["tie"]
+
+
+def test_experiment_text_templates_match_the_index_text():
+    from anveshan.eval.retrieval_experiments import doc_text
+    from anveshan.index.build import embedded_text
+
+    r = {"who": " a man ", "action": "runs ", "place": "on the road", "objects": ["bag", "hat"], "scene": " a street "}
+    assert doc_text("{who} {action}, {where}", r) == embedded_text("{who} {action}, {where}", " a man ", "runs ",
+                                                                   "on the road")
+    assert doc_text("{who} {action}, {where}. Objects: {objects}. Scene: {scene}", r) == \
+        "a man runs, on the road. Objects: bag, hat. Scene: a street"
+    assert doc_text("{objects}", {**r, "objects": []}) == "none"

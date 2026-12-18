@@ -207,3 +207,40 @@ def test_rrf_and_collapse_helpers():
     assert [x.event_key for x in S.collapse_hits([h("a", "g1"), h("b", "g1"), h("c", "g2")], 2)] == ["a", "c"]
     with pytest.raises(ValueError, match="needs groups"):
         S.collapse_hits([h("a", None)], 1)
+
+
+class FakeReranker:
+    """Scores captions mentioning 'dog' highest, so reranking visibly changes the order."""
+
+    model_id = "fake-rerank"
+
+    def score(self, query, docs):
+        return [1.0 if "dog" in d else 0.0 for d in docs]
+
+
+def test_search_reranks_before_collapse(conn):
+    load(conn)
+    s_r = S_.model_copy(update={"index": S_.index.model_copy(update={"rerank": S_.index.rerank.model_copy(
+        update={"top_n": 20})})})
+    qv = EMB["fake-a"].query_vector("a man in a red shirt opens the shop door")
+    plain = S.search(conn, s_r, qv, caption_tag="t1", window_set="all", k=3)
+    rr = S.search(conn, s_r, qv, caption_tag="t1", window_set="all", k=3, reranker=FakeReranker(),
+                  query_text="a man in a red shirt opens the shop door")
+    assert "dog" not in plain[0].text and "dog" in rr[0].text
+    assert rr[0].rerank_score == 1.0 and len({h.group_id for h in rr}) == 3
+    with pytest.raises(ValueError, match="needs query_text"):
+        S.search(conn, s_r, qv, caption_tag="t1", reranker=FakeReranker())
+
+
+def test_rerank_scores_are_cached_in_postgres(conn, monkeypatch):
+    from anveshan.index.rerank import Reranker
+
+    conn.execute("TRUNCATE rerank_cache")
+    cfg = S_.index.rerank.models["bge-reranker-v2-m3"]
+    calls = []
+    rk = Reranker("bge-reranker-v2-m3", cfg, conn)
+    monkeypatch.setattr(rk, "_post", lambda t1, t2: calls.append(len(t2)) or [0.5] * len(t2))
+    assert rk.score("q", ["a", "b"]) == [0.5, 0.5]
+    rk2 = Reranker("bge-reranker-v2-m3", cfg, conn)
+    monkeypatch.setattr(rk2, "_post", lambda t1, t2: pytest.fail("cache miss"))
+    assert rk2.score("q", ["b", "a"]) == [0.5, 0.5] and calls == [2] and rk2.cached == 2
