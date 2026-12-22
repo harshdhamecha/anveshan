@@ -1,7 +1,14 @@
 """Model clients behind one interface: `await client.caption(clip_bytes, system, user)`.
 
-Adding a model means adding one class with `tag`, `model_id`, `request_settings()`, `check()` and
-`caption()`. Clients only transport; validation and the retry-on-invalid live in the runner.
+Adding a model means adding one class with `tag`, `model_id`, `request_settings()`, `check()`,
+`ask_video()` and `ask_text()`. Clients only transport; validation and the retry-on-invalid live in
+the callers (the caption runner, anveshan.tools.zoom).
+
+- `caption(clip, system, user)`: Stage 2's call, unchanged (the caption schema, captioning.fps and
+  captioning.max_tokens). It is a thin wrapper over `ask_video`, so Stage 2 requests and cache keys stay
+  exactly as they were.
+- `ask_video(clip, system, user, schema, fps, ...)`: any JSON schema; zoom_in uses it.
+- `ask_text(system, user, schema, ...)`: text only (the Stage 5a G3 captions-only arm).
 """
 
 import base64
@@ -34,6 +41,11 @@ class CaptionClient(Protocol):
     def request_settings(self) -> dict: ...  # everything that changes the output -> cache key
     async def check(self) -> dict: ...  # fail fast if the model isn't reachable; returns server info
     async def caption(self, clip: bytes, system: str, user: str) -> RawResponse: ...
+    async def ask_video(self, clip: bytes, system: str, user: str, schema: dict, fps: float, *,
+                        max_tokens: int | None = None, name: str = "caption",
+                        media_resolution: str | None = None) -> RawResponse: ...
+    async def ask_text(self, system: str, user: str, schema: dict, *, max_tokens: int | None = None,
+                       name: str = "answer") -> RawResponse: ...
 
 
 class ModelUnavailable(RuntimeError):
@@ -82,18 +94,35 @@ class QwenVllmClient:
         return {"vllm_version": ver, "served_models": served, "max_model_len": max_len}
 
     async def caption(self, clip: bytes, system: str, user: str) -> RawResponse:
+        return await self.ask_video(clip, system, user, self.schema, self.q.server_video_fps)
+
+    async def ask_video(self, clip: bytes, system: str, user: str, schema: dict, fps: float, *,
+                        max_tokens: int | None = None, name: str = "caption",
+                        media_resolution: str | None = None) -> RawResponse:
+        """`fps` must be the clip's playback rate and equal server_video_fps: vLLM resamples every video to
+        that rate, so a clip played at another rate would lose or repeat frames. media_resolution is
+        Gemini's and is ignored here."""
+        if abs(fps - self.q.server_video_fps) > 1e-9:
+            raise ValueError(f"Qwen clips must play at server_video_fps={self.q.server_video_fps:g}, got {fps:g}")
         url = "data:video/mp4;base64," + base64.b64encode(clip).decode()
+        content = [{"type": "video_url", "video_url": {"url": url}}, {"type": "text", "text": user}]
+        return await self._chat(system, content, schema, max_tokens or self.cfg.max_tokens, name)
+
+    async def ask_text(self, system: str, user: str, schema: dict, *, max_tokens: int | None = None,
+                       name: str = "answer") -> RawResponse:
+        return await self._chat(system, user, schema, max_tokens or self.cfg.max_tokens, name)
+
+    async def _chat(self, system: str, content, schema: dict, max_tokens: int, name: str) -> RawResponse:
         t0 = time.perf_counter()
         stream = await self.client.chat.completions.create(
             model=self.model_id,
             messages=[
                 {"role": "system", "content": system},
-                {"role": "user", "content": [{"type": "video_url", "video_url": {"url": url}},
-                                             {"type": "text", "text": user}]},
+                {"role": "user", "content": content},
             ],
-            max_tokens=self.cfg.max_tokens,
+            max_tokens=max_tokens,
             response_format={"type": "json_schema",
-                             "json_schema": {"name": "caption", "schema": self.schema, "strict": True}},
+                             "json_schema": {"name": name, "schema": schema, "strict": True}},
             stream=True, stream_options={"include_usage": True},
             **self.q.sampling,
         )
@@ -198,14 +227,41 @@ class GeminiClient:
         return {"gemini_model": m.name, "gemini_version": m.version}
 
     async def caption(self, clip: bytes, system: str, user: str) -> RawResponse:
+        return await self.ask_video(clip, system, user, self.schema, self.cfg.fps)
+
+    def call_config(self, schema: dict, *, max_tokens: int | None = None,
+                    media_resolution: str | None = None) -> dict:
+        """Stage 2's base_config with this call's schema, output cap and media resolution."""
+        out = dict(self.base_config, response_json_schema=schema)
+        if max_tokens is not None:
+            out["max_output_tokens"] = max_tokens
+        if media_resolution is not None:
+            out["media_resolution"] = media_resolution
+        return out
+
+    async def ask_video(self, clip: bytes, system: str, user: str, schema: dict, fps: float, *,
+                        max_tokens: int | None = None, name: str = "caption",
+                        media_resolution: str | None = None) -> RawResponse:
+        """`fps` is the clip's playback rate: with VideoMetadata(fps) equal to it, Gemini keeps every frame."""
         T = self.T
         parts = [T.Part(inline_data=T.Blob(data=clip, mime_type="video/mp4"),
-                        video_metadata=T.VideoMetadata(fps=self.cfg.fps)),
+                        video_metadata=T.VideoMetadata(fps=fps)),
                  T.Part(text=user)]
+        return await self._generate(system, parts, self.call_config(schema, max_tokens=max_tokens,
+                                                                     media_resolution=media_resolution))
+
+    async def ask_text(self, system: str, user: str, schema: dict, *, max_tokens: int | None = None,
+                       name: str = "answer") -> RawResponse:
+        cfg = self.call_config(schema, max_tokens=max_tokens)
+        cfg.pop("media_resolution")  # no media in the request
+        return await self._generate(system, [self.T.Part(text=user)], cfg)
+
+    async def _generate(self, system: str, parts: list, config: dict) -> RawResponse:
+        T = self.T
         t0 = time.perf_counter()
         r = await self.client.aio.models.generate_content(
             model=self.model_id, contents=[T.Content(role="user", parts=parts)],
-            config=T.GenerateContentConfig(system_instruction=system, **self.base_config),
+            config=T.GenerateContentConfig(system_instruction=system, **config),
         )
         u = r.usage_metadata
         cand = r.candidates[0] if r.candidates else None

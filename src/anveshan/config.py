@@ -3,8 +3,8 @@
 Loads configs/default.yaml and .env into a single Pydantic settings object.
 
 Implemented sections: paths, perception, windows, gate (stage 1), captioning (stage 2), judge (stage 3a),
-eval.gate_eval, eval.judge_select, eval.caption_metrics, eval.gate_impact, index (stage 4), eval.retrieval.
-The other sections (vllm, models, indexing, agent) are still stubs and are ignored when loading; they will be filled in by the
+eval.gate_eval, eval.judge_select, eval.caption_metrics, eval.gate_impact, index (stage 4), eval.retrieval,
+models and tools (stage 5). The other sections (vllm, indexing, agent) are still stubs and are ignored when loading; they will be filled in by the
 stages that use them.
 
 Precedence (highest first): explicit kwargs, environment variables, .env, YAML. Environment overrides
@@ -47,6 +47,8 @@ class PathsSettings(BaseModel):
     captions: Path = Path("data/captions")
     judge: Path = Path("data/judge")
     embedding_models: Path = Path("data/models/embeddings")
+    evidence_clips: Path = Path("data/evidence_clips")
+    zoom_cache: Path = Path("data/zoom")
 
     @field_validator("*")
     @classmethod
@@ -424,12 +426,127 @@ class VllmSettings(BaseModel):
     pass
 
 
-class ModelSettings(BaseModel):
-    pass
+# ---------------------------------------------------------------- model roles and tools (stage 5)
+
+
+VisionName = Literal["gemini", "qwen"]  # each is a captioning.<name> block: its model, caption tag and server
+
+
+class PlannerModelSettings(BaseModel):
+    provider: Literal["gemini", "vllm"]
+    model: str
+    base_url: str | None = None
+
+    @model_validator(mode="after")
+    def _url(self) -> "PlannerModelSettings":
+        if self.provider == "vllm" and not self.base_url:
+            raise ValueError(f"planner {self.model}: provider vllm needs base_url")
+        return self
 
 
 class ModelsSettings(BaseModel):
-    pass
+    vision: list[VisionName] = Field(default_factory=lambda: ["gemini", "qwen"])
+    planner: dict[str, PlannerModelSettings] = Field(default_factory=dict)
+
+
+class ToolSearchSettings(BaseModel):
+    k: int = Field(5, ge=1)
+    max_k: int = Field(10, ge=1)
+    show_score: bool = False
+
+    @model_validator(mode="after")
+    def _k(self) -> "ToolSearchSettings":
+        if self.k > self.max_k:
+            raise ValueError("tools.search.k must be <= max_k")
+        return self
+
+
+class ToolTimelineSettings(BaseModel):
+    max_events: int = Field(20, ge=1)
+
+
+MediaResolution = Literal["MEDIA_RESOLUTION_LOW", "MEDIA_RESOLUTION_MEDIUM", "MEDIA_RESOLUTION_HIGH"]
+
+
+class ToolZoomSettings(BaseModel):
+    prompt_version: int = Field(1, ge=1)
+    max_frames: int = Field(32, ge=2)
+    max_fps: float = Field(5.0, gt=0)
+    min_span_s: float = Field(2.0, gt=0)
+    max_span_s: float = Field(16.0, gt=0)
+    frame_budget: int = Field(96, ge=1)
+    max_calls: int = Field(4, ge=1)
+    max_tokens: int = Field(400, gt=0)
+    upscale: dict[VisionName, float] = Field(default_factory=lambda: {"gemini": 1.0, "qwen": 2.0})
+    gemini_media_resolution: MediaResolution = "MEDIA_RESOLUTION_LOW"
+    crop_pad_frac: float = Field(0.1, ge=0, le=1)
+    crop_long_side: int = Field(640, ge=32)
+    interpolation: Literal["cubic", "linear", "nearest"] = "cubic"
+
+    @model_validator(mode="after")
+    def _spans(self) -> "ToolZoomSettings":
+        if self.min_span_s > self.max_span_s:
+            raise ValueError("tools.zoom.min_span_s must be <= max_span_s")
+        if any(v < 1 for v in self.upscale.values()):
+            raise ValueError("tools.zoom.upscale values must be >= 1")
+        return self
+
+
+class ToolTracksSettings(BaseModel):
+    person_classes: list[str] = Field(default_factory=lambda: ["person"])
+    vehicle_classes: list[str] = Field(default_factory=lambda: ["bicycle", "car", "motorcycle", "bus", "truck"])
+    edge_frac: float = Field(0.05, ge=0, le=0.5)
+    join_gap_s: float = Field(1.5, ge=0)
+    join_dist_frac: float = Field(0.1, ge=0, le=1)
+    min_len_s: float = Field(0.6, ge=0)
+    max_tracks: int = Field(15, ge=1)
+
+
+class ToolClipSettings(BaseModel):
+    ffmpeg: str = "ffmpeg"
+    pad_s: float = Field(1.0, ge=0)
+    max_len_s: float = Field(60.0, gt=0)
+    crf: int = Field(20, ge=0, le=51)
+    preset: str = "veryfast"
+
+
+class ZoomEvalSettingsGrid(BaseModel):
+    """One model's G3 zoom settings; every combination is run (duplicates collapse, e.g. crop ignores upscale)."""
+
+    upscale: list[float] = Field(default_factory=lambda: [1.0])
+    media_resolution: list[MediaResolution] | None = None  # Gemini only
+    max_frames: list[int] = Field(default_factory=lambda: [32])
+    region: list[Literal["whole", "crop"]] = Field(default_factory=lambda: ["whole"])
+
+
+class ToolEvalSettings(BaseModel):
+    split: Literal["dev"] = "dev"
+    seed: int = 42
+    n_boot: int = Field(2000, ge=100)
+    stage4_eval_run: Path
+    gemini_cost_confirm_usd: float = Field(2.0, ge=0)
+    neg_min_gap_s: float = Field(2.0, ge=0)
+    boundary_window_s: float = Field(8.0, gt=0)
+    precision_target: float = Field(0.9, gt=0, le=1)
+    auroc_rule: float = Field(0.8, gt=0, le=1)
+    qwen_settings: ZoomEvalSettingsGrid = Field(default_factory=ZoomEvalSettingsGrid)
+    gemini_settings: ZoomEvalSettingsGrid = Field(default_factory=ZoomEvalSettingsGrid)
+
+    @field_validator("stage4_eval_run")
+    @classmethod
+    def _absolute(cls, v: Path) -> Path:
+        return v if v.is_absolute() else ROOT / v
+
+
+class ToolsSettings(BaseModel):
+    prompt_version: int = Field(1, ge=1)
+    window_set: Literal["gated", "all"] = "gated"
+    search: ToolSearchSettings = Field(default_factory=ToolSearchSettings)
+    timeline: ToolTimelineSettings = Field(default_factory=ToolTimelineSettings)
+    zoom: ToolZoomSettings = Field(default_factory=ToolZoomSettings)
+    tracks: ToolTracksSettings = Field(default_factory=ToolTracksSettings)
+    clip: ToolClipSettings = Field(default_factory=ToolClipSettings)
+    eval: ToolEvalSettings | None = None
 
 
 class IndexingSettings(BaseModel):
@@ -727,6 +844,8 @@ class Settings(BaseSettings):
     captioning: CaptioningSettings | None = None
     judge: JudgeSettings | None = None
     index: IndexSettings | None = None
+    models: ModelsSettings = Field(default_factory=ModelsSettings)
+    tools: ToolsSettings | None = None
     # From .env (no prefix). SecretStr keeps them out of reprs and logs.
     gemini_api_key: SecretStr | None = Field(None, validation_alias="GEMINI_API_KEY")
     anthropic_api_key: SecretStr | None = Field(None, validation_alias="ANTHROPIC_API_KEY")

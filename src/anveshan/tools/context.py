@@ -1,0 +1,187 @@
+"""ToolContext: everything a tool needs that the LLM must not choose (Stage 5a, Part A).
+
+One context per question. It holds the database connection, the embedder and reranker, the split, and the
+**vision role** (`gemini` or `qwen`). The vision role fixes both the caption set that search reads
+(captioning.<role>.tag) and the model zoom_in asks, so "Qwen captions + Gemini zoom" can't happen by
+mistake. It also holds the scope (one video for the eval; None = any video, for MCP and the API), the zoom
+budget counters, the handle tables and the trace.
+
+Handles: the LLM never sees event keys (`gemini-3.8-flash|W8_S6|Abuse037_x264|12|0`, ~25 tokens that
+small models mangle) or track ids. Events are `E1, E2, …` and tracks `T1, T2, …`, numbered per question in
+order of first appearance; the same event always gets the same handle within one question.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from anveshan.config import Settings
+from anveshan.tools.errors import ToolUsageError
+
+
+@dataclass(frozen=True)
+class VideoInfo:
+    video_id: str
+    split: str
+    category: str
+    duration_s: float
+
+
+@dataclass
+class ToolContext:
+    s: Settings
+    conn: Any
+    split: str
+    vision: str
+    video_id: str | None = None  # the scope: one video, or None = any video of the split
+    embedder: Any = None
+    reranker: Any = None
+    surface: str = "agent"
+    vision_client: Any = None  # made on first use (Gemini needs an API key, Qwen a server)
+    frames_used: int = 0
+    zoom_calls: int = 0
+    step: int = 0
+    trace: list[dict] = field(default_factory=list)
+    _ev: dict[str, str] = field(default_factory=dict)  # event_key -> handle
+    _ev_rev: dict[str, str] = field(default_factory=dict)
+    _tr: dict[tuple[str, int], str] = field(default_factory=dict)  # (video, track_id) -> handle
+    _tr_rev: dict[str, tuple[str, int]] = field(default_factory=dict)
+    _videos: dict[str, VideoInfo] = field(default_factory=dict)
+    _paths: dict[str, Path] | None = None
+    _frame_size: dict[str, tuple[int, int]] = field(default_factory=dict)
+    _video_sha: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self):
+        if self.vision not in self.s.models.vision:
+            raise ValueError(f"vision role {self.vision!r} is not in models.vision {self.s.models.vision}")
+
+    # ------------------------------------------------------------ settings shortcuts
+
+    @property
+    def caption_tag(self) -> str:
+        return getattr(self.s.captioning, self.vision).tag
+
+    @property
+    def grid(self) -> str:
+        from anveshan.index.build import caption_grid
+
+        return caption_grid(self.s)
+
+    @property
+    def model_id(self) -> str:
+        """The embedding model whose groups and vectors the tools read."""
+        return self.embedder.model_id if self.embedder is not None else self.s.index.default_model
+
+    @property
+    def window_set(self) -> str:
+        return self.s.tools.window_set
+
+    def client(self):
+        if self.vision_client is None:
+            from anveshan.caption.clients import make_client
+
+            self.vision_client = make_client(self.vision, self.s)
+        return self.vision_client
+
+    # ------------------------------------------------------------ handles
+
+    def event_handle(self, key: str) -> str:
+        if key not in self._ev:
+            h = f"E{len(self._ev) + 1}"
+            self._ev[key], self._ev_rev[h] = h, key
+        return self._ev[key]
+
+    def track_handle(self, video_id: str, track_id: int) -> str:
+        k = (video_id, int(track_id))
+        if k not in self._tr:
+            h = f"T{len(self._tr) + 1}"
+            self._tr[k], self._tr_rev[h] = h, k
+        return self._tr[k]
+
+    def resolve_track(self, handle: str) -> tuple[str, int]:
+        h = handle.strip().upper()
+        if h not in self._tr_rev:
+            known = ", ".join(sorted(self._tr_rev, key=lambda x: int(x[1:]))) or "none yet"
+            raise ToolUsageError(f"unknown track {handle!r} (known: {known}); call list_tracks first and use one "
+                                 "of its handles")
+        return self._tr_rev[h]
+
+    def handles(self) -> dict:
+        return {"events": dict(self._ev_rev), "tracks": {h: list(k) for h, k in self._tr_rev.items()}}
+
+    # ------------------------------------------------------------ videos
+
+    def video(self, requested: str | None) -> VideoInfo:
+        """The video a call is about: the scope's when scoped (another one is a usage error), else the
+        requested one, which must be a video of this split."""
+        if self.video_id is not None:
+            if requested not in (None, "", self.video_id):
+                raise ToolUsageError(f"this question is about video {self.video_id}; {requested!r} is out of scope")
+            vid = self.video_id
+        else:
+            if not requested:
+                raise ToolUsageError("say which video: pass video=<video id>")
+            vid = requested
+        if vid not in self._videos:
+            row = self.conn.execute("SELECT split, category, duration_s FROM videos WHERE video_id = %s",
+                                    (vid,)).fetchone()
+            if row is None or row[0] != self.split:
+                raise ToolUsageError(f"no video {vid!r} in the {self.split} index")
+            self._videos[vid] = VideoInfo(vid, row[0], row[1], float(row[2]))
+        return self._videos[vid]
+
+    def video_path(self, video_id: str) -> Path:
+        if self._paths is None:
+            from anveshan.ingest.videos import load_videos
+
+            self._paths = {e.video_id: e.path for e in load_videos(self.s, self.split)}
+        if video_id not in self._paths:
+            raise ToolUsageError(f"no video file for {video_id!r} in the {self.split} list")
+        return self._paths[video_id]
+
+    def perception_dir(self, video_id: str) -> Path:
+        from anveshan.ingest.runlog import video_dir
+
+        return video_dir(self.s, video_id, self.s.captioning.windows_from)
+
+    def frame_size(self, video_id: str) -> tuple[int, int]:
+        """(width, height) of the source video, from its Stage 1 meta.json."""
+        if video_id not in self._frame_size:
+            meta = json.loads((self.perception_dir(video_id) / "meta.json").read_text())
+            self._frame_size[video_id] = (int(meta["width"]), int(meta["height"]))
+        return self._frame_size[video_id]
+
+    def video_sha(self, video_id: str) -> str:
+        if video_id not in self._video_sha:
+            from anveshan.caption.clips import file_sha256
+
+            self._video_sha[video_id] = file_sha256(self.video_path(video_id))
+        return self._video_sha[video_id]
+
+    # ------------------------------------------------------------ zoom budget
+
+    @property
+    def frames_left(self) -> int:
+        return self.s.tools.zoom.frame_budget - self.frames_used
+
+    @property
+    def calls_left(self) -> int:
+        return self.s.tools.zoom.max_calls - self.zoom_calls
+
+
+def open_context(s: Settings, *, split: str, vision: str, video_id: str | None = None, surface: str = "agent",
+                 conn=None, rerank: bool | None = None, embedder=None) -> ToolContext:
+    """A context with a database connection, the cached default embedder and the default reranker."""
+    from anveshan.index import db
+    from anveshan.index.embed import CachedEmbedder, make_embedder
+    from anveshan.index.rerank import default_reranker
+
+    conn = conn or db.connect(s)
+    emb = embedder or CachedEmbedder(make_embedder(s), conn)
+    ctx = ToolContext(s, conn, split, vision, video_id, emb, default_reranker(s, conn, rerank), surface)
+    if video_id is not None:
+        ctx.video(video_id)  # fail now, not on the first call, if the scope is wrong
+    return ctx
