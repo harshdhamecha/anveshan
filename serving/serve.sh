@@ -13,5 +13,8 @@ case "$1" in
   vl8b)    vllm serve Qwen/Qwen3-VL-8B-Instruct-FP8 $COMMON --max-model-len 8192 \
              --limit-mm-per-prompt.image 0 --limit-mm-per-prompt.video 1 ;;
   planner) vllm serve Qwen/Qwen3-8B-AWQ $COMMON --max-model-len 16384 ;;
-  *) echo "usage: $0 vl4b|vl8b|planner"; exit 1 ;;
+  vl8b-agent) vllm serve Qwen/Qwen3-VL-8B-Instruct-FP8 $COMMON --max-model-len 16384 \
+               --limit-mm-per-prompt.image 0 --limit-mm-per-prompt.video 1 \
+               --enable-auto-tool-choice --tool-call-parser hermes --max-num-seqs 4 ;;
+  *) echo "usage: $0 vl4b|vl8b|vl8b-agent|planner"; exit 1 ;;
 esac

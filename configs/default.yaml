@@ -14,19 +14,24 @@ paths:
   clips: data/clips               # stage-2 clips: model/<grid>/fps<f>/<video>/<idx>.mp4 and preview/<grid>/<video>/<idx>.mp4
   captions: data/captions         # stage-2 captions: <model_tag>/<grid>/<split>/{events,windows}.parquet + <video_id>/<idx>.json
   judge: data/judge               # judge result cache: cache/<model_id>/<key>.json
+  evidence_clips: data/evidence_clips   # stage 5: cut_clip output, <video>/<start>_<end>.mp4 (browser-playable)
+  zoom_cache: data/zoom           # stage 5: zoom_in clips (clips/<video>/<key>.mp4) and answers (answers/<model>/<video>/<key>.json)
 
 vllm:
   base_url: http://localhost:8000/v1   # OpenAI-compatible vLLM endpoint, served from a separate environment
 
-models:
-  vision:                         # VLM that captions windows and answers zoom_in requests
-    provider: vllm                # gemini | vllm
-    name: Qwen/Qwen2.5-VL-7B-Instruct   # model id as served by the provider
-    base_url: http://localhost:8000/v1  # used when provider is vllm; ignored for gemini
-  planner:                        # LLM that drives the agent loop and the RAG baseline
-    provider: vllm                # gemini | vllm
-    name: Qwen/Qwen2.5-7B-Instruct
-    base_url: http://localhost:8000/v1
+models:                           # the two roles of the 2x2 grid (design doc); each option is one client
+  vision:                         # captions footage (Stage 2) and answers zoom_in. Each name is a captioning.<name>
+    - gemini                      # block (model, tag, server): the vision role fixes both the caption set searched
+    - qwen                        # and the zoom model, so the two can never be mixed
+  planner:                        # LLM that drives the agent loop and the RAG baseline (Stage 7 extends this)
+    gemini:
+      provider: gemini
+      model: gemini-3.8-flash
+    qwen:                         # Qwen3-VL-8B as planner too: one 16 GB GPU serves one model (Stage 5a plan)
+      provider: vllm
+      model: Qwen/Qwen3-VL-8B-Instruct-FP8
+      base_url: http://localhost:8000/v1
 
 indexing:
   frames_per_window: 4            # frames sent to the VLM per window
@@ -213,6 +218,62 @@ index:                            # stage 4: event index in Postgres + pgvector 
         format: plain             # (query, caption) pair, no template
         batch_size: 64
         timeout_s: 60
+
+tools:                            # stage 5: agent tools (anveshan.tools; decision 0016)
+  prompt_version: 1               # docs/prompts/tools_v<N>.md: every tool and argument description (a prompt)
+  window_set: gated               # search / timeline see what production sees (gate-kept windows only)
+  search:
+    k: 5                          # default results per search (= Stage 4 and the RAG baseline)
+    max_k: 10                     # larger requests are cut to this, with a note
+    show_score: false             # show the reranker's P(relevant); set by the Stage 5a G2 calibration check
+  timeline:
+    max_events: 20                # events per call; the rest are left out with a note
+  zoom:
+    prompt_version: 1             # docs/prompts/zoom_v<N>.md
+    max_frames: 32                # per call: frames(span) = min(max_frames, round(span * max_fps))
+    max_fps: 5                    # short zooms are sampled densely, long ones at max_frames / span
+    min_span_s: 2.0               # shorter spans are widened evenly around their centre
+    max_span_s: 16.0              # longer spans are refused (split them)
+    frame_budget: 96              # per question: each call charges its frames (model-neutral, unlike tokens)
+    max_calls: 4                  # per question, a safety cap against a looping planner
+    max_tokens: 400               # output cap of one zoom answer
+    upscale: {gemini: 1, qwen: 2} # whole-frame resize factor per vision model (Qwen 2x: decision 0009)
+    gemini_media_resolution: MEDIA_RESOLUTION_LOW   # set from the Stage 5a G3 evaluation
+    crop_pad_frac: 0.1            # region crops are padded by this share of the frame's longer side
+    crop_long_side: 640           # a crop is resized so its longer side is this many px
+    interpolation: cubic
+  tracks:
+    person_classes: [person]
+    vehicle_classes: [bicycle, car, motorcycle, bus, truck]
+    edge_frac: 0.05               # a box within this share of the frame of an edge "entered / exited" there
+    join_gap_s: 1.5               # join two same-class tracks as "possibly the same" if the second starts within this
+    join_dist_frac: 0.1           # ... and its first box centre is within this share of the frame diagonal
+    min_len_s: 0.6                # shorter tracks are dropped unless part of a joined chain
+    max_tracks: 15                # per call, longest first, with a note
+  clip:
+    ffmpeg: ffmpeg                # binary on PATH
+    pad_s: 1.0                    # added before and after the requested span
+    max_len_s: 60.0
+    crf: 20
+    preset: veryfast
+  eval:                           # anveshan.eval.tool_eval (Stage 5a Part G), dev only
+    split: dev
+    seed: 42
+    n_boot: 2000
+    stage4_eval_run: runs/index/eval/dev/20261218-130518_e925b92   # reranked Stage 4 run (decision 0015), for G1
+    gemini_cost_confirm_usd: 2.0  # G3 refuses to run above this estimate without --yes
+    neg_min_gap_s: 2.0            # a same-video negative span keeps at least this far from the sentence's span
+    boundary_window_s: 8.0        # G4: a track boundary counts if within this of a GT boundary
+    precision_target: 0.9         # G2: threshold reported at this precision
+    auroc_rule: 0.8               # G2: show_score turns on when AUROC >= this for both caption tags
+    qwen_settings:                # G3 zoom settings, Qwen (free on the local GPU)
+      upscale: [1, 2]
+      max_frames: [16, 32]
+      region: [whole, crop]
+    gemini_settings:              # G3 zoom settings, Gemini (paid; cost guard above)
+      media_resolution: [MEDIA_RESOLUTION_LOW, MEDIA_RESOLUTION_MEDIUM]
+      max_frames: [32]
+      region: [whole, crop]
 
 agent:
   max_steps: 8                    # maximum tool-call iterations per question
