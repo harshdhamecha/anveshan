@@ -45,6 +45,12 @@ Hard rule for the schedule: if a stage overruns by half a day, cut a stretch ite
 **Close:** decisions 0011–0014. Concept docs `embeddings-and-similarity`, `vector-indexes`, `keyword-and-hybrid-search`, `overlapping-windows-and-grouping`, `retrieval-metrics`. On the evening of Dec 18, start **test-split captioning**, Qwen (about 25 min GPU) then Gemini (about $6), using the gate config.
 
 ### Dec 19: Stage 5a, tools
+**Done 2026-12-21** (decision 0016; summary `runs/tools/eval/dev/20261221-165803_bc12d68/summary.md`):
+`src/anveshan/tools/` with search_events, get_timeline (coverage gaps), zoom_in (frame budget, regions),
+list_tracks (replaces track_person) and cut_clip (MCP/API only); one dispatcher with usage / model-output /
+infrastructure errors; descriptions in `docs/prompts/tools_v1.md`. search_events equals Stage 4 search on
+478/478 dev queries; planner context ≈ 10.9k tokens. Pending: G2 (needs the reranker server) and G3 zoom
+accuracy (Qwen needs vLLM; Gemini ≈ $10, refused above $2 without `--yes`).
 **Learn:** tool design for LLMs: typed schemas, short structured results, error messages the model can act on, output caps. Also ffmpeg keyframe-accurate cutting.
 **Decide:**
 - The `zoom_in` budget: fps and resolution, plus a max of N calls per question.

@@ -166,11 +166,14 @@ infrared footage at night.
 
 | Tool | What it does |
 |---|---|
-| `search_events(query, after?, before?, camera?)` | Hybrid search: vector plus keyword, filtered by time. Returns event IDs, times and text. |
-| `get_timeline(video, from, to)` | Returns events in time order, so the agent can reason about "before" and "after". |
-| `zoom_in(video, from, to, question)` | Re-reads the raw clip at a higher frame rate and asks the vision model a specific question. |
-| `track_person(track_id)` | Lists everywhere that tracked person appears. |
-| `cut_clip(video, from, to)` | Exports the evidence clip with ffmpeg. |
+| `search_events(query, after?, before?, k?)` | Vector search over the captions (reranked, repeats collapsed), filtered by time. Returns short lines with event handles, times and text. |
+| `get_timeline(from_s, to_s)` | Events in time order, with stretches that were never captioned marked, so the agent can reason about "before", "after" and unseen time. |
+| `zoom_in(from_s, to_s, question, region?)` | Re-reads the raw footage (up to 32 frames, optionally a cropped region) and asks the vision model one yes/no/unclear question, within a per-question frame budget. |
+| `list_tracks(from_s, to_s, kind?)` | Tracked people or vehicles: first/last seen and how each track started and ended (replaces `track_person`: tracks fragment, so they give timing, not identity). |
+| `cut_clip(from_s, to_s)` | Exports a frame-accurate, browser-playable evidence clip with ffmpeg (MCP and the web app only, not an agent tool). |
+
+As built in Stage 5a: decision 0016, `docs/concepts/tool-design-for-llms.md`. In the single-video eval the
+video is fixed by the question, so `video` is an argument only over MCP and the API.
 
 1. Implement each tool as a plain Python function with typed inputs (Pydantic) and clear error
    messages the LLM can act on ("no events found between 14:00 and 14:05").
