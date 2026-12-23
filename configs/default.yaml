@@ -236,7 +236,9 @@ tools:                            # stage 5: agent tools (anveshan.tools; decisi
     max_span_s: 16.0              # longer spans are refused (split them)
     frame_budget: 96              # per question: each call charges its frames (model-neutral, unlike tokens)
     max_calls: 4                  # per question, a safety cap against a looping planner
-    max_tokens: 400               # output cap of one zoom answer
+    max_tokens: {gemini: 4096, qwen: 400}   # output cap per vision model. Gemini's thinking counts towards it and
+                                  # thinking_budget 0 doesn't turn it off: at 400 it left no room for the answer
+                                  # (2026-12-23 probe on cut-off dev calls: up to 2236 tokens needed)
     upscale: {gemini: 1, qwen: 2} # whole-frame resize factor per vision model (Qwen 2x: decision 0009)
     gemini_media_resolution: MEDIA_RESOLUTION_LOW   # set from the Stage 5a G3 evaluation
     default_region: people        # region left out: crop to where tracked people are in the span (whole frame if
