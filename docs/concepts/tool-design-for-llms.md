@@ -5,7 +5,7 @@ sees a tool list (names, descriptions, argument schemas) and, after each call, a
 prompt. This doc explains how Anveshan's tools are shaped and why, with numbers from the Stage 5a dev run.
 
 - Code: `src/anveshan/tools/` (`registry.py` is the entry point: `await call_tool(ctx, name, args)`)
-- Prompts: `docs/prompts/tools_v1.md` (every description), `docs/prompts/zoom_v1.md`
+- Prompts: `docs/prompts/tools_v2.md` (every description; v1 kept), `docs/prompts/zoom_v1.md`
 - Decision: `docs/decisions/0016-agent-tools.md`
 - Results: `runs/tools/eval/dev/20261221-165803_bc12d68/summary.md`
 - Try them yourself: `uv run python -m anveshan.tools try --video Abuse037_x264 --vision gemini`
@@ -15,7 +15,7 @@ prompt. This doc explains how Anveshan's tools are shaped and why, with numbers 
 The planner chooses a tool from its description and fills arguments from the argument descriptions and
 types. So:
 
-- **Every word is versioned.** All descriptions live in `tools_v1.md`; numbers in braces (`{zoom_max_frames}`)
+- **Every word is versioned.** All descriptions live in `tools_v<N>.md`; numbers in braces (`{zoom_max_frames}`)
   are filled from config so the text can't drift from the settings. A snapshot test
   (`tests/snapshots/tool_schemas_v1.json`) fails on any change, so a schema change is reviewed like a prompt
   change. Gemini and Qwen get byte-identical text, otherwise the planner comparison measures the prompts.
@@ -172,10 +172,15 @@ file) make the clip play and stream in any browser.
 - **G1:** `search_events` returned exactly the same events, in the same order, as `index.search.search` for
   all 478 dev queries (239 sentences × 2 caption sets), and the same top 5 as Stage 4's run. The RAG
   baseline will call the same function, so agent vs RAG differences can't come from a different search.
-- **G2 (pending the reranker server):** does the reranker's score separate "the event is in this video"
-  from "it isn't"? A hint from cached scores: correct top-1 results have a median score of 1.00, so the
-  score saturates, and it separates correct from wrong top-1 results only weakly (AUROC 0.60–0.65). That
-  is why `show_score` is off: a number the planner can't trust is worse than none.
+- **G2:** does the reranker's score separate "the event is in this video" from "it isn't"? Yes (AUROC
+  0.93–0.94), but plain cosine does just as well, and that's not the agent's question: it searches one
+  video, where the answer is almost always somewhere. There, a *wrong* top hit still scores a median 0.98,
+  and the score separates right from wrong top hits only weakly (AUROC 0.60–0.65). So `show_score` is
+  off even though the agreed rule passed: a number the planner can't trust is worse than none. A
+  pre-registered rule is only as good as its negatives; pick negatives that match how the number is used.
+- **G3:** zoom vs captions on 10 videos: zoom said yes on 56% of true events (people crop) vs 24% from
+  captions, with ≤4% yes on negatives. Cropping to where people are beat the whole frame (56% vs 48%), so
+  a zoom with no `region` now crops there (`tools_v2.md`).
 
 ## Interview questions
 
