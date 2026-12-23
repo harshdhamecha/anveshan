@@ -115,7 +115,7 @@ async def call_tool(ctx: ToolContext, name: str, args: dict | None) -> ToolOutpu
            "rendered": None, "result": None, "latency_s": None, "tokens_in": None, "tokens_out": None,
            "cost_usd": None, "cached": None, "error_kind": None, "error": None}
     t0 = time.perf_counter()
-    result, error_kind = None, None
+    result, error_kind, usage = None, None, None
     try:
         if name not in specs:
             raise _Usage(f"unknown tool {name!r}; available: {', '.join(specs)}")
@@ -129,13 +129,14 @@ async def call_tool(ctx: ToolContext, name: str, args: dict | None) -> ToolOutpu
         error_kind, text = "usage", f"error: {e}"
     except ToolError as e:
         error_kind, text = e.kind, f"error: {e}"
+        usage = getattr(e, "usage", None)  # a failed model call still cost tokens
     except InfraError as e:
         _finish(ctx, rec, t0, None, None, "infra", str(e))
         raise
     except infra_exceptions() as e:
         _finish(ctx, rec, t0, None, None, "infra", f"{type(e).__name__}: {e}")
         raise InfraError(f"{name}: {type(e).__name__}: {e}") from e
-    _finish(ctx, rec, t0, text, result, error_kind, text if error_kind else None)
+    _finish(ctx, rec, t0, text, result, error_kind, text if error_kind else None, usage)
     return ToolOutput(name, text, result, error_kind)
 
 
@@ -143,8 +144,9 @@ class _Usage(Exception):
     pass
 
 
-def _finish(ctx: ToolContext, rec: dict, t0: float, text, result, error_kind, error) -> None:
-    usage = getattr(result, "usage", None) or {}
+def _finish(ctx: ToolContext, rec: dict, t0: float, text, result, error_kind, error,
+            usage: dict | None = None) -> None:
+    usage = usage or getattr(result, "usage", None) or {}
     rec.update(rendered=text, result=result.model_dump(mode="json") if result is not None else None,
                latency_s=round(time.perf_counter() - t0, 4), error_kind=error_kind, error=error,
                handles=ctx.handles(), **{k: usage.get(k) for k in ("tokens_in", "tokens_out", "cost_usd", "cached")})

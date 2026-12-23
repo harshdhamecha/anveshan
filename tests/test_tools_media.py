@@ -45,7 +45,7 @@ class FakeVision:
     async def ask_video(self, clip, system, user, schema, fps, *, max_tokens=None, name="caption",
                         media_resolution=None):
         self.calls.append({"fps": fps, "user": user, "schema": schema, "media_resolution": media_resolution,
-                           "clip": clip})
+                           "clip": clip, "max_tokens": max_tokens})
         text = (json.dumps({"evidence": "a man", "answer": self.answer, "phase": "late"})
                 if self.answer != "bad" else "{not json")
         return RawResponse(text=text, prompt_tokens=1000, output_tokens=50, latency_s=0.1)
@@ -183,8 +183,19 @@ def test_default_region_is_the_people_area(tmp_path, video):
 def test_invalid_output_twice_is_a_model_error_and_not_charged(tmp_path, video):
     ctx = make_ctx(tmp_path, video, answer="bad")
     out = zoom(ctx, from_s=1.0, to_s=3.0)
-    assert out.error_kind == "model_output" and "Nothing was charged" in out.text
-    assert len(ctx.vision_client.calls) == 2 and ctx.frames_used == 0
+    assert out.error_kind == "model_output" and "No frames or calls were taken" in out.text
+    assert len(ctx.vision_client.calls) == 2 and ctx.frames_used == 0 and ctx.zoom_calls == 0
+    rec = ctx.trace[-1]  # the budget is spared, but both attempts were paid for
+    g = ctx.s.captioning.gemini
+    assert (rec["tokens_in"], rec["tokens_out"], rec["cached"]) == (2000, 100, False)
+    assert rec["cost_usd"] == pytest.approx((2000 * g.price_input_per_mtok + 100 * g.price_output_per_mtok) / 1e6)
+
+
+@pytest.mark.parametrize("vision", ["gemini", "qwen"])
+def test_output_cap_is_per_vision_model(tmp_path, video, vision):
+    ctx = make_ctx(tmp_path, video, vision=vision)
+    zoom(ctx, from_s=2.0, to_s=6.0)
+    assert ctx.vision_client.calls[0]["max_tokens"] == ctx.s.tools.zoom.max_tokens[vision]
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")

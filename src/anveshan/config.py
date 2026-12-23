@@ -476,7 +476,7 @@ class ToolZoomSettings(BaseModel):
     max_span_s: float = Field(16.0, gt=0)
     frame_budget: int = Field(96, ge=1)
     max_calls: int = Field(4, ge=1)
-    max_tokens: int = Field(400, gt=0)
+    max_tokens: dict[VisionName, int] = Field(default_factory=lambda: {"gemini": 4096, "qwen": 400})
     upscale: dict[VisionName, float] = Field(default_factory=lambda: {"gemini": 1.0, "qwen": 2.0})
     gemini_media_resolution: MediaResolution = "MEDIA_RESOLUTION_LOW"
     default_region: Literal["people", "whole"] = "people"
@@ -490,6 +490,8 @@ class ToolZoomSettings(BaseModel):
             raise ValueError("tools.zoom.min_span_s must be <= max_span_s")
         if any(v < 1 for v in self.upscale.values()):
             raise ValueError("tools.zoom.upscale values must be >= 1")
+        if set(self.max_tokens) != {"gemini", "qwen"} or any(v < 1 for v in self.max_tokens.values()):
+            raise ValueError("tools.zoom.max_tokens needs a value >= 1 for both gemini and qwen")
         return self
 
 

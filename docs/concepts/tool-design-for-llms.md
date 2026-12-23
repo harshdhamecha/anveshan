@@ -71,7 +71,7 @@ recheck.
 | Kind | Example | Planner sees | In the eval |
 |---|---|---|---|
 | Usage error (planner's fault) | span past the end, budget spent, unknown argument | `error: from_s=200.0 is past the end; the video is 134.2 s long` | counts against the agent |
-| Model-output error | the vision model returned invalid JSON twice | `error: … Nothing was charged; retry once …` | a planner can recover |
+| Model-output error | the vision model returned invalid JSON twice | `error: … No frames or calls were taken from the zoom budget; retry once …` | a planner can recover |
 | Infrastructure error | vLLM down, Postgres gone, ffmpeg missing | **nothing**: raised to the harness | question marked as infra failure, rerun |
 
 Every usage error says what to do instead; "invalid argument" alone teaches the model nothing. Validation

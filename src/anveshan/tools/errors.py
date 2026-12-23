@@ -3,7 +3,7 @@
 - ToolUsageError: the planner's fault (bad argument, span outside the video, budget spent). Rendered to the
   LLM as `error: <message>`; the message always says what to do instead.
 - ToolModelError: the vision model gave no valid answer (twice). Also rendered: the planner can retry or
-  move on; nothing is charged.
+  move on. No zoom budget is used, but the tokens were paid for, so `usage` carries them to the trace.
 - InfraError: a model server, the database or ffmpeg is unreachable. Never rendered to the LLM: it is
   raised to the caller, so the harness marks the question as an infrastructure failure instead of scoring
   a wrong answer the agent never had a chance to get right.
@@ -24,6 +24,10 @@ class ToolUsageError(ToolError):
 
 class ToolModelError(ToolError):
     kind = "model_output"
+
+    def __init__(self, message: str, usage: dict | None = None):
+        super().__init__(message)
+        self.usage = usage or {}
 
 
 class InfraError(RuntimeError):

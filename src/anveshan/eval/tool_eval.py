@@ -465,8 +465,9 @@ async def ask_captions(env: Env, client, prompt, user: str) -> dict:
     if path.exists():
         return {**json.loads(path.read_text()), "cached": True, "cost_usd": 0.0}
     rec = None
+    cap = env.s.tools.zoom.max_tokens["gemini" if client.tag == env.s.captioning.gemini.tag else "qwen"]
     for _ in range(2):
-        raw = await client.ask_text(prompt.system, user, ZOOM_JSON_SCHEMA, max_tokens=env.s.tools.zoom.max_tokens)
+        raw = await client.ask_text(prompt.system, user, ZOOM_JSON_SCHEMA, max_tokens=cap)
         try:
             ans = ZoomAnswer.model_validate_json(raw.text or "")
         except ValueError:
@@ -580,7 +581,7 @@ async def g3(env: Env) -> dict:
         if todo_a:
             tin = await count_tokens(gc, None, cprompt.system + todo_a[0][3], None, None) or 1500
             est["arm A (captions, gemini text)"] = len(todo_a) * (tin * g.price_input_per_mtok +
-                                                                    s.tools.zoom.max_tokens * g.price_output_per_mtok) / 1e6
+                                                                    s.tools.zoom.max_tokens["gemini"] * g.price_output_per_mtok) / 1e6
         for zs in [z for z in zoom_settings(s, "gemini") if wanted is None or z.name in wanted]:
             todo = [j for j in b_jobs if j[0] == zs and not cached_b(*j)]
             if not todo:
@@ -592,7 +593,7 @@ async def g3(env: Env) -> dict:
             per_frame = (tin / spec.n_frames) if tin else 270  # fallback: HIGH-resolution rate, an upper bound
             frames = sum(j[2].n_frames for j in todo)
             est[f"arm B gemini {zs.name}"] = (frames * per_frame + 400 * len(todo)) * g.price_input_per_mtok / 1e6 + \
-                len(todo) * s.tools.zoom.max_tokens * g.price_output_per_mtok / 1e6
+                len(todo) * s.tools.zoom.max_tokens["gemini"] * g.price_output_per_mtok / 1e6
     total = sum(est.values())
     out["gemini_estimate_usd"] = {k: round(v, 3) for k, v in est.items()} | {"total_upper_bound": round(total, 3)}
     gemini_ok = total <= cfg.gemini_cost_confirm_usd or env.args.yes

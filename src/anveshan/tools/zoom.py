@@ -101,7 +101,7 @@ class ZoomParams:
                 max_span_s=z.max_span_s, upscale=z.upscale.get(vision, 1.0),
                 media_resolution=z.gemini_media_resolution if vision == "gemini" else None,
                 crop_pad_frac=z.crop_pad_frac, crop_long_side=z.crop_long_side, interpolation=z.interpolation,
-                max_tokens=z.max_tokens, crf=s.captioning.clip_crf,
+                max_tokens=z.max_tokens[vision], crf=s.captioning.clip_crf,
                 playback_fps=s.captioning.qwen.server_video_fps if vision == "qwen" else None)
         return cls(**{**asdict(p), **overrides})
 
@@ -446,6 +446,11 @@ def resolve_region(ctx: ToolContext, video_id: str, region: str | None, start: f
     return pad_box(box, w, h, p.crop_pad_frac), f"the area of {val} ({dets['class_name'][0]})"
 
 
+def call_usage(call: ZoomCall) -> dict:
+    return {"tokens_in": call.tokens_in, "tokens_out": call.tokens_out, "cost_usd": call.cost_usd,
+            "cached": call.cached, "latency_s": call.latency_s}
+
+
 async def zoom_in(ctx: ToolContext, a: ZoomArgs) -> ZoomResult:
     s = ctx.s
     v = ctx.video(a.video)
@@ -466,8 +471,9 @@ async def zoom_in(ctx: ToolContext, a: ZoomArgs) -> ZoomResult:
     prompt = load_system_user("zoom", s.tools.zoom.prompt_version)
     call = await ask_zoom(s, ctx.client(), spec, ctx.video_path(v.video_id), a.question, prompt, s.paths.zoom_cache)
     if call.answer is None:
-        raise ToolModelError(f"the vision model gave no valid answer twice ({call.error}). Nothing was charged; "
-                             "retry once with a simpler question, or move on")
+        raise ToolModelError(f"the vision model gave no valid answer twice ({call.error}). No frames or calls were taken "
+                             "from the zoom budget; retry once with a simpler question, or move on",
+                             usage=call_usage(call))
     ctx.frames_used += n
     ctx.zoom_calls += 1
     return ZoomResult(video_id=v.video_id, from_s=a.from_s, to_s=a.to_s, start_s=start, end_s=end, region=label, n_frames=n,
@@ -475,5 +481,4 @@ async def zoom_in(ctx: ToolContext, a: ZoomArgs) -> ZoomResult:
                       budget=budget_line(ctx.frames_left, ctx.calls_left, p.max_frames, p.max_fps, p.min_span_s,
                                          ctx.budget_spent_hint),
                       clip_path=call.clip_path,
-                      usage={"tokens_in": call.tokens_in, "tokens_out": call.tokens_out, "cost_usd": call.cost_usd,
-                             "cached": call.cached, "latency_s": call.latency_s})
+                      usage=call_usage(call))
