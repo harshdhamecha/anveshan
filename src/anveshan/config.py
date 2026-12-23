@@ -550,6 +550,37 @@ class ToolsSettings(BaseModel):
     eval: ToolEvalSettings | None = None
 
 
+class McpZoomSettings(BaseModel):
+    max_calls: int = Field(50, ge=1)
+    frame_budget: int = Field(1600, ge=1)
+
+
+class McpHttpSettings(BaseModel):
+    host: str = "127.0.0.1"
+    port: int = Field(8765, ge=1, le=65535)
+    path: str = "/mcp"
+    session_idle_s: float = Field(1800.0, gt=0)
+    max_sessions: int = Field(8, ge=1)
+
+    @field_validator("path")
+    @classmethod
+    def _slash(cls, v: str) -> str:
+        if not v.startswith("/"):
+            raise ValueError("mcp.http.path must start with '/'")
+        return v
+
+
+class McpSettings(BaseModel):
+    """Stage 5b: the MCP server (decision 0018)."""
+
+    prompt_version: int = Field(1, ge=1)
+    vision: VisionName = "gemini"
+    splits: list[Literal["dev", "test"]] = Field(default_factory=lambda: ["dev", "test"], min_length=1)
+    transport: Literal["stdio", "http"] = "stdio"
+    zoom: McpZoomSettings = Field(default_factory=McpZoomSettings)
+    http: McpHttpSettings = Field(default_factory=McpHttpSettings)
+
+
 class IndexingSettings(BaseModel):
     pass
 
@@ -847,6 +878,7 @@ class Settings(BaseSettings):
     index: IndexSettings | None = None
     models: ModelsSettings = Field(default_factory=ModelsSettings)
     tools: ToolsSettings | None = None
+    mcp: McpSettings | None = None
     # From .env (no prefix). SecretStr keeps them out of reprs and logs.
     gemini_api_key: SecretStr | None = Field(None, validation_alias="GEMINI_API_KEY")
     anthropic_api_key: SecretStr | None = Field(None, validation_alias="ANTHROPIC_API_KEY")
@@ -870,6 +902,16 @@ class Settings(BaseSettings):
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         return (init_settings, env_settings, dotenv_settings, YamlConfigSettingsSource(settings_cls))
+
+    @model_validator(mode="after")
+    def _mcp(self) -> "Settings":
+        if self.mcp is None:
+            return self
+        if self.mcp.vision not in self.models.vision:
+            raise ValueError(f"mcp.vision {self.mcp.vision!r} is not in models.vision {self.models.vision}")
+        if self.tools is not None and self.mcp.zoom.frame_budget < self.tools.zoom.max_frames:
+            raise ValueError("mcp.zoom.frame_budget must be >= tools.zoom.max_frames (one full zoom)")
+        return self
 
 
 def load_settings(config_path: Path | str | None = None, **overrides) -> Settings:

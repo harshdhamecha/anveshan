@@ -277,6 +277,21 @@ tools:                            # stage 5: agent tools (anveshan.tools; decisi
       max_frames: [32]
       region: [whole, crop]
 
+mcp:                              # stage 5b: MCP server (anveshan.mcp_server; decision 0018)
+  prompt_version: 1               # docs/prompts/mcp_v<N>.md: server instructions, the investigate prompt, resources
+  vision: gemini                  # caption set + zoom model for every session
+  splits: [dev, test]             # which indexed videos are served (never shown to the LLM)
+  transport: stdio                # default for `python -m anveshan.mcp_server`
+  zoom:                           # per session, not per question (≈ $0.10-0.12 worst case at G3's ≈ $0.002/call)
+    max_calls: 50
+    frame_budget: 1600
+  http:                           # streamable HTTP, stateful, localhost only (no auth)
+    host: 127.0.0.1
+    port: 8765
+    path: /mcp
+    session_idle_s: 1800          # the SDK closes a session idle this long; its tool context goes with it
+    max_sessions: 8
+
 agent:
   max_steps: 8                    # maximum tool-call iterations per question
   max_tokens_per_question: 16000  # token budget across all steps for one question

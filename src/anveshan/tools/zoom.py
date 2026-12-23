@@ -453,13 +453,13 @@ async def zoom_in(ctx: ToolContext, a: ZoomArgs) -> ZoomResult:
     start, end, notes = plan_span(a.from_s, a.to_s, v.duration_s, p)
     n = frames_for(end - start, p.max_frames, p.max_fps)
     if ctx.calls_left <= 0:
-        raise ToolUsageError(f"the zoom budget is used up ({s.tools.zoom.max_calls} of {s.tools.zoom.max_calls} calls); "
-                             "answer from what you have")
+        raise ToolUsageError(f"the zoom budget is used up ({ctx.zoom_max_calls} of {ctx.zoom_max_calls} calls); "
+                             f"{ctx.budget_spent_hint}")
     if n > ctx.frames_left:
         fit_s = ctx.frames_left / p.max_fps
         hint = (f"a zoom of at most {fit_s:.1f} s still fits" if ctx.frames_left >= frames_for(p.min_span_s, p.max_frames,
                                                                                             p.max_fps)
-                else "no zoom fits any more; answer from what you have")
+                else f"no zoom fits any more; {ctx.budget_spent_hint}")
         raise ToolUsageError(f"this zoom needs {n} frames but only {ctx.frames_left} are left; {hint}")
     box, label = resolve_region(ctx, v.video_id, a.region, start, end, p)
     spec = ZoomSpec(v.video_id, ctx.video_sha(v.video_id), start, end, n, box, label, p)
@@ -472,7 +472,8 @@ async def zoom_in(ctx: ToolContext, a: ZoomArgs) -> ZoomResult:
     ctx.zoom_calls += 1
     return ZoomResult(video_id=v.video_id, from_s=a.from_s, to_s=a.to_s, start_s=start, end_s=end, region=label, n_frames=n,
                       answer=call.answer.answer, evidence=call.answer.evidence, phase=call.answer.phase, notes=notes,
-                      budget=budget_line(ctx.frames_left, ctx.calls_left, p.max_frames, p.max_fps, p.min_span_s),
+                      budget=budget_line(ctx.frames_left, ctx.calls_left, p.max_frames, p.max_fps, p.min_span_s,
+                                         ctx.budget_spent_hint),
                       clip_path=call.clip_path,
                       usage={"tokens_in": call.tokens_in, "tokens_out": call.tokens_out, "cost_usd": call.cost_usd,
                              "cached": call.cached, "latency_s": call.latency_s})

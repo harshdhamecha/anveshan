@@ -41,6 +41,9 @@ class ToolContext:
     reranker: Any = None
     surface: str = "agent"
     vision_client: Any = None  # made on first use (Gemini needs an API key, Qwen a server)
+    splits: tuple[str, ...] | None = None  # MCP / API: videos of any of these splits; None = `split` only
+    frame_budget: int | None = None  # zoom budget of this context; None = tools.zoom (per question, the eval)
+    max_calls: int | None = None
     frames_used: int = 0
     zoom_calls: int = 0
     step: int = 0
@@ -114,6 +117,10 @@ class ToolContext:
 
     # ------------------------------------------------------------ videos
 
+    @property
+    def allowed_splits(self) -> tuple[str, ...]:
+        return self.splits or (self.split,)
+
     def video(self, requested: str | None) -> VideoInfo:
         """The video a call is about: the scope's when scoped (another one is a usage error), else the
         requested one, which must be a video of this split."""
@@ -128,8 +135,9 @@ class ToolContext:
         if vid not in self._videos:
             row = self.conn.execute("SELECT split, category, duration_s FROM videos WHERE video_id = %s",
                                     (vid,)).fetchone()
-            if row is None or row[0] != self.split:
-                raise ToolUsageError(f"no video {vid!r} in the {self.split} index")
+            if row is None or row[0] not in self.allowed_splits:
+                where = "the indexed videos" if self.splits else f"the {self.split} index"
+                raise ToolUsageError(f"no video {vid!r} in {where}")
             self._videos[vid] = VideoInfo(vid, row[0], row[1], float(row[2]))
         return self._videos[vid]
 
@@ -137,9 +145,10 @@ class ToolContext:
         if self._paths is None:
             from anveshan.ingest.videos import load_videos
 
-            self._paths = {e.video_id: e.path for e in load_videos(self.s, self.split)}
+            self._paths = {e.video_id: e.path for sp in self.allowed_splits for e in load_videos(self.s, sp)}
         if video_id not in self._paths:
-            raise ToolUsageError(f"no video file for {video_id!r} in the {self.split} list")
+            where = "the video lists" if self.splits else f"the {self.split} list"
+            raise ToolUsageError(f"no video file for {video_id!r} in {where}")
         return self._paths[video_id]
 
     def perception_dir(self, video_id: str) -> Path:
@@ -164,24 +173,43 @@ class ToolContext:
     # ------------------------------------------------------------ zoom budget
 
     @property
+    def zoom_frame_budget(self) -> int:
+        return self.s.tools.zoom.frame_budget if self.frame_budget is None else self.frame_budget
+
+    @property
+    def zoom_max_calls(self) -> int:
+        return self.s.tools.zoom.max_calls if self.max_calls is None else self.max_calls
+
+    @property
     def frames_left(self) -> int:
-        return self.s.tools.zoom.frame_budget - self.frames_used
+        return self.zoom_frame_budget - self.frames_used
 
     @property
     def calls_left(self) -> int:
-        return self.s.tools.zoom.max_calls - self.zoom_calls
+        return self.zoom_max_calls - self.zoom_calls
+
+    @property
+    def budget_spent_hint(self) -> str:
+        """What to do once the zoom budget is spent: a planner answers; over MCP a person can start a new session."""
+        if self.surface == "mcp":
+            return "start a new session to reset it, or answer from what you have"
+        return "answer from what you have"
 
 
 def open_context(s: Settings, *, split: str, vision: str, video_id: str | None = None, surface: str = "agent",
-                 conn=None, rerank: bool | None = None, embedder=None) -> ToolContext:
-    """A context with a database connection, the cached default embedder and the default reranker."""
+                 conn=None, rerank: bool | None = None, embedder=None, splits: tuple[str, ...] | None = None,
+                 frame_budget: int | None = None, max_calls: int | None = None) -> ToolContext:
+    """A context with a database connection, the cached default embedder and the default reranker.
+
+    `splits`, `frame_budget` and `max_calls` are for MCP / API sessions; the eval leaves them out."""
     from anveshan.index import db
     from anveshan.index.embed import CachedEmbedder, make_embedder
     from anveshan.index.rerank import default_reranker
 
     conn = conn or db.connect(s)
     emb = embedder or CachedEmbedder(make_embedder(s), conn)
-    ctx = ToolContext(s, conn, split, vision, video_id, emb, default_reranker(s, conn, rerank), surface)
+    ctx = ToolContext(s, conn, split, vision, video_id, emb, default_reranker(s, conn, rerank), surface,
+                      splits=splits, frame_budget=frame_budget, max_calls=max_calls)
     if video_id is not None:
         ctx.video(video_id)  # fail now, not on the first call, if the scope is wrong
     return ctx

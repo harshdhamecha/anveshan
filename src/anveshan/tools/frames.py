@@ -29,11 +29,12 @@ def fits(frames_left: int, calls_left: int, max_frames: int, max_fps: float,
     return [(s, max(0, min(calls_left, frames_left // frames_for(s, max_frames, max_fps)))) for s in spans]
 
 
-def budget_line(frames_left: int, calls_left: int, max_frames: int, max_fps: float, min_span_s: float) -> str:
+def budget_line(frames_left: int, calls_left: int, max_frames: int, max_fps: float, min_span_s: float,
+                spent_hint: str = "answer from what you have") -> str:
     """e.g. `frames left: 64 → fits 2 zooms of 16 s, 2 of 8 s, or 3 of 4 s; zoom calls left: 3`."""
     if calls_left <= 0 or frames_left < frames_for(min_span_s, max_frames, max_fps):
         return (f"frames left: {frames_left}, zoom calls left: {max(calls_left, 0)} → the zoom budget is used up; "
-                "answer from what you have")
+                f"{spent_hint}")
     f = fits(frames_left, calls_left, max_frames, max_fps)
     parts = [f"{n} {'zoom' if n == 1 else 'zooms'} of {s:g} s" if i == 0 else f"{n} of {s:g} s"
              for i, (s, n) in enumerate(f)]
