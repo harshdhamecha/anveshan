@@ -62,6 +62,10 @@ accuracy (Qwen needs vLLM; Gemini ≈ $10, refused above $2 without `--yes`).
 - Finish test captioning if it's still running, then consolidate and **build the test indexes** for both tags (Stage 4 code). Swap with Dec 19 if you're away on the 19th.
 
 ### Dec 21: Stage 5b MCP + Stage 6a question generators
+**5b done 2026-12-23** (decision 0018): `src/anveshan/mcp_server/` over the low-level SDK `Server`, stdio and
+streamable HTTP, resources + `investigate` prompt (`docs/prompts/mcp_v1.md`). stdio ready in 0.51 s. Claude
+Code smoke test on Vandalism036_x264 answered with 4 zoom checks ($0.009) despite the reranker being down.
+Stage 6a not started.
 **Learn:** MCP: tools, resources, the stdio vs streamable-HTTP transports, and how Claude Desktop/Claude Code discover tools.
 **Build:** `src/anveshan/mcp_server/server.py` (official Python SDK, both transports) wrapping the Stage 5 functions. Smoke test it from Claude Code/Claude Desktop with one real question. That is the first "it works" moment.
 **Afternoon:** start Stage 6. Write generators for Level 1 (a UCA sentence → its window) and Level 3 (sentences from other videos, filtered by an LLM check that they don't happen).

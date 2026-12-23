@@ -175,6 +175,12 @@ infrared footage at night.
 As built in Stage 5a: decision 0016, `docs/concepts/tool-design-for-llms.md`. In the single-video eval the
 video is fixed by the question, so `video` is an argument only over MCP and the API.
 
+MCP server as built in Stage 5b (decision 0018, `docs/concepts/mcp.md`): `python -m anveshan.mcp_server`,
+stdio or streamable HTTP, the same five tools with byte-identical schemas, one context per session (handles
+last the conversation), a 50-call / 1,600-frame Gemini zoom budget per session, every failure an `isError`
+result with a ref, plus a video list, a timeline resource, clip links and an `investigate` prompt. Tested from
+Claude Code on Vandalism036 (7 calls, $0.009).
+
 1. Implement each tool as a plain Python function with typed inputs (Pydantic) and clear error
    messages the LLM can act on ("no events found between 14:00 and 14:05").
 2. Cap output size, e.g. at most 10 events per search, so tool results don't flood the agent's
@@ -192,7 +198,7 @@ video is fixed by the question, so `video` is an argument only over MCP and the 
 - What frame rate and resolution should `zoom_in` use, and how does it stop the agent zooming in on
   everything (cost)?
 - What exactly does each tool return: raw JSON or short text? How much detail per event?
-- MCP transport: stdio for Claude Desktop, HTTP for the web app, or both?
+- MCP transport: stdio for Claude Desktop, HTTP for the web app, or both? (Both: decision 0018.)
 - Should tools see multiple cameras now, or keep one video per question to stay in scope?
 
 ## Phase 3: plain RAG baseline and agent loop (Dec 14–16)

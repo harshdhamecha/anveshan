@@ -98,7 +98,7 @@ for each.
 Our `InfraError` (the database is down, or the reranker server isn't running) is never shown to the planner
 in the eval, because the eval needs to tell "the model failed" apart from "our infrastructure failed". Over
 MCP, a person is reading. A short `isError` result such as "the reranker at :8002 is not reachable" is more
-useful to them than a stack trace. That choice is one of the §8 questions.
+useful to them than a stack trace. §8 says what we chose.
 
 ## 3. Three primitives: tools, resources, prompts
 
@@ -241,22 +241,53 @@ Because the planner is a different and stronger model with no system prompt from
 **qualitative** check of the tool descriptions: if Claude misuses a tool, the description is probably unclear.
 It is not an eval, and it doesn't produce numbers.
 
-## 8. Design questions for Stage 5b
+## 8. What we chose (decision 0018)
 
-1. **Context lifetime:** one `ToolContext` per stdio process, per call, or per (session, video)? This decides
-   whether handles survive between calls (§5).
-2. **Budgets over MCP:** keep `frame_budget` / `max_calls` (per what?), raise them, or add an MCP-specific
-   setting in `configs/default.yaml`? `zoom_in` is the only tool that costs money.
-3. **Vision role and split:** which caption set and zoom model does MCP use (`gemini` or `qwen`), and which split
-   (dev, test, or either as an argument)? Both come from config.
-4. **Infra errors:** an `isError` result with a short message for the person, or a protocol error?
-5. **`cut_clip` output:** a file path in text, a `resource_link` block, or a URL served over HTTP?
-6. **Resources and prompts:** add a video list resource and an "investigate" prompt, or stay with tools only?
-7. **Wrapping:** register each tool with `MCPServer.add_tool` using a thin wrapper per tool (the SDK builds the
-   schema from the Python signature, which could drift from `tools_v2.md`), or use the low-level `Server` and
-   return our own `tool_schemas(...)` from `tools/list` so the schema stays byte-identical to the agent's?
-8. **Transports:** stdio for Claude Code/Desktop plus streamable HTTP on localhost for the web app, picked with a
-   flag (`--transport stdio|http`), with the host and port in config.
+| Question | Choice |
+|---|---|
+| Context lifetime | One unscoped `ToolContext` per **session**: the process on stdio, the `Mcp-Session-Id` on HTTP, one call on stateless HTTP (handles don't carry over there: a known limit). Calls in a session run one at a time. |
+| Budgets | `mcp.zoom`: 50 calls / 1,600 frames per session (≈ $0.10 worst case at ≈ $0.002 a call). The eval keeps 4 / 96 per question. |
+| Vision role and split | Gemini; splits `[dev, test]` from config, never shown to the model. No uploads in 5b. |
+| Infra errors | Every failure is an `isError` result: one plain line + a 6-hex ref; the traceback is in the log and trace under that ref. No fallback. |
+| `cut_clip` | Text line + a `resource_link` to `anveshan://clips/…`, readable as a blob. |
+| Resources / prompts | `anveshan://videos`, `anveshan://video/{video_id}/timeline`, the `investigate` prompt; text in `docs/prompts/mcp_v1.md`. |
+| Wrapping | Low-level `Server`; `tools/list` is `tool_schemas(...)` renamed field by field, `tools/call` is `call_tool`. |
+| Transports | `python -m anveshan.mcp_server --transport stdio\|http`, stdio by default. |
+
+The low-level API in mcp 2.3.0, in short (our version: `src/anveshan/mcp_server/server.py`):
+
+```python
+from mcp import types
+from mcp.server import Server
+
+async def list_tools(rctx, params) -> types.ListToolsResult:          # rctx: ServerRequestContext
+    return types.ListToolsResult(tools=[types.Tool(name=..., description=..., input_schema={...})])
+
+async def call_tool(rctx, params: types.CallToolRequestParams) -> types.CallToolResult:
+    out = ...  # run the tool with params.name, params.arguments
+    return types.CallToolResult(content=[types.TextContent(text=out.text)],
+                                structured_content=out.result.model_dump(mode="json"), is_error=False)
+
+server = Server("anveshan", version="0.1", instructions="...",
+                on_list_tools=list_tools, on_call_tool=call_tool)   # + on_read_resource, on_get_prompt, ...
+
+# stdio
+from mcp.server.stdio import stdio_server
+async with stdio_server() as (read, write):
+    await server.run(read, write, server.create_initialization_options())
+# HTTP: a Starlette app for uvicorn
+app = server.streamable_http_app(streamable_http_path="/mcp", session_idle_timeout=1800, max_sessions=8)
+```
+
+Things the SDK did that the spec alone doesn't tell you:
+
+- **It does not validate arguments against `inputSchema`.** Validating is the handler's job; ours already did.
+- **Handlers get no `session_id`.** Per-session state lives on the SDK's `Connection` (`state`, `exit_stack`),
+  reached through the private `rctx.session._connection`.
+- **On the stateless revision every request is a new connection, even on stdio**, so "per connection" is not
+  "per conversation". That's why stdio keeps one context per process.
+- **`mcp.Client` prefers the stateless revision** (`mode="auto"`); pass `mode="legacy"` for the handshake era.
+- Measured: stdio ready in 0.51 s, because nothing heavy loads before the first tool call.
 
 ## 9. Pitfalls checklist
 

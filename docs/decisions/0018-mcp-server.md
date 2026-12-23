@@ -1,10 +1,11 @@
 # 0018: MCP server: one context per session, our own schemas, isError for every failure
 
 - **Date:** 2026-12-23
-- **Status:** Accepted, not yet built. Build prompt: `docs/prompts/stage5b-mcp-prompt.md`.
+- **Status:** Applied 2026-12-23 (`src/anveshan/mcp_server/`). Build prompt: `docs/prompts/stage5b-mcp-prompt.md`.
+  See "As built" at the end for what the SDK turned out to do and the Claude Code smoke test.
 - **Number:** 0017 stays reserved for the Stage 7 agent decision (named in 0016), so this is 0018.
-- **Explainer:** `docs/concepts/mcp.md` (the protocol, transports, protocol versions; §8 lists the questions
-  this decision answers).
+- **Explainer:** `docs/concepts/mcp.md` (the protocol, transports, protocol versions; §8 sums up what this
+  decision chose).
 
 ## Context
 
@@ -59,8 +60,8 @@ stateless `2026-07-28` revision, which has no `initialize` and no session id.
 - **Usage and model-output errors**: rendered exactly as in the eval (`error: …` with what to do instead),
   with `isError: true`.
 - **Infrastructure errors** (database, reranker, Gemini, ffmpeg): a short, actionable message plus a reference
-  id, e.g. `error: search is unavailable right now (the reranker service is not responding). Try again
-  shortly. [ref a3f9c1]`. No stack traces, internal URLs or secrets in the message; the full traceback goes
+  id, e.g. `error: search_events could not run (the search ranking service is not responding). Try again
+  shortly; if it keeps failing, report ref 2d7303.` No stack traces, internal URLs or secrets in the message; the full traceback goes
   to stderr and the session trace under the same ref.
 - **No silent fallback** (for example search without the reranker): results would silently get worse.
 - JSON-RPC protocol errors are left to the SDK, for problems at the protocol level only.
@@ -117,7 +118,45 @@ These cost nothing unless a person or app uses them: only tool descriptions sit 
 
 ## Open items
 
+- With the reranker down, `search_events` fails for the whole session (no fallback, §4). In the smoke test
+  Claude worked around it with `get_timeline` and `zoom_in` and told the user to check the reranker; keep
+  watching whether that is good enough once people other than us use it.
 - Stateless (`2026-07-28`) HTTP clients lose handles between calls. Revisit if a client we care about only
   speaks that revision (fix: handles derived from the event key).
 - Uploads (decision needed with the web app, Stage 9).
 - Authentication, if the HTTP server ever leaves localhost.
+
+## As built (2026-12-23)
+
+Code: `src/anveshan/mcp_server/` (`server.py`, `sessions.py`, `errors.py`, `resources.py`, `text.py`,
+`__main__.py`), text in `docs/prompts/mcp_v1.md`, settings in `mcp:` (`configs/default.yaml`), 15 tests in
+`tests/test_mcp_server.py` (in-process through `mcp.Client`, plus one real stdio subprocess).
+
+**What the SDK (mcp 2.3.0) does, found while building:**
+
+- **No argument validation in the low-level `Server`.** It only checks `Mcp-Param` headers on stateless HTTP.
+  So the model gets our `call_tool` messages (`error: bad arguments: from_s Input should be a valid number…`),
+  which is what we want.
+- **No `session_id` on the low-level request context.** The SDK's per-connection object (`Connection`) has
+  `session_id`, a `state` dict that lasts across requests and an `exit_stack` unwound when the connection
+  closes. It is reachable only as the private `ServerRequestContext.session._connection`; a test fails if the
+  SDK renames it.
+- **So §1's session store is the SDK's own:** a session's context lives in `connection.state` and is closed
+  through `exit_stack`. A client DELETE, the SDK's idle timeout (`session_idle_timeout =
+  mcp.http.session_idle_s`) and server shutdown all end the connection the same way; no eviction code of ours.
+  Observed for DELETE; the other two follow from the SDK code and are not tested.
+- **On the stateless revision every request gets a new `Connection`, over stdio too.** That's why stdio keeps
+  one context per process instead of using `connection.state`. `mcp.Client` defaults to that revision
+  (`mode="auto"` probes `server/discover`).
+- **stdio points fd 1 at stderr while serving**, so a stray `print` in a handler can't corrupt the protocol;
+  output before serving starts still can, so logging is set up first.
+- Localhost HTTP binds get DNS-rebinding protection by default: a foreign `Host` header gets 421.
+
+**Measured:** stdio spawn to answered `initialize` **0.51 s**, `tools/list` 2–4 ms (no database or model
+touched); the first tool call adds ≈ 2 s to load bge-large, once per process.
+
+**Smoke test (Claude Code, stdio, Harsh):** "In Vandalism036_x264, what does the shirtless man do to the
+store's displays, and when?" The reranker was down, so `search_events` returned the plain infra line with
+ref `816776`; the ref found the full cause in `runs/mcp/stdio/20261223-153805_c27267c/mcp.log`. Claude went on
+with `get_timeline`, four `zoom_in` checks and `list_tracks`, answered, and told the user to check the reranker.
+7 calls, **$0.0087**.
