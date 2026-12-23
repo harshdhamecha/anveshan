@@ -479,6 +479,7 @@ class ToolZoomSettings(BaseModel):
     max_tokens: int = Field(400, gt=0)
     upscale: dict[VisionName, float] = Field(default_factory=lambda: {"gemini": 1.0, "qwen": 2.0})
     gemini_media_resolution: MediaResolution = "MEDIA_RESOLUTION_LOW"
+    default_region: Literal["people", "whole"] = "people"
     crop_pad_frac: float = Field(0.1, ge=0, le=1)
     crop_long_side: int = Field(640, ge=32)
     interpolation: Literal["cubic", "linear", "nearest"] = "cubic"

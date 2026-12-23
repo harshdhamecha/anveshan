@@ -1,7 +1,7 @@
 """Stage 5a Part G: measure each tool on dev before any agent uses it.
 
     uv run python -m anveshan.eval.tool_eval run [--steps g1,g2,g4,g5,g3] [--run DIR] [--yes]
-                                                 [--limit N] [--gemini-settings NAME,...]
+                                                 [--limit N] [--videos ID,...] [--gemini-settings NAME,...]
 
 Every step writes results/<step>.json into one run folder (runs/tools/eval/dev/<ts_git>/; --run DIR adds to
 an existing one) and summary.md is rebuilt from all the step results present.
@@ -31,7 +31,7 @@ import logging
 import math
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
@@ -451,16 +451,6 @@ def zoom_settings(s: Settings, vision: str) -> list[ZoomSetting]:
     return out
 
 
-def person_box(env: Env, ctx, vid: str, a: float, b: float):
-    from anveshan.tools.zoom import boxes_union, load_detections, pad_box
-
-    d = load_detections(str(ctx.perception_dir(vid) / "detections.parquet")).filter(
-        pl.col("class_name").is_in(env.s.tools.tracks.person_classes) & (pl.col("t") >= a) & (pl.col("t") <= b))
-    box = boxes_union(d)
-    w, h = ctx.frame_size(vid)
-    return None if box is None else pad_box(box, w, h, env.s.tools.zoom.crop_pad_frac)
-
-
 def text_key(client, prompt, system, user) -> str:
     return hashlib.sha256(json.dumps([client.model_id, client.request_settings(), prompt.sha256, system, user],
                                      sort_keys=True, default=str).encode()).hexdigest()
@@ -494,12 +484,14 @@ async def g3(env: Env) -> dict:
     from anveshan.caption.clients import make_client
     from anveshan.tools.prompts import load_system_user
     from anveshan.tools.zoom import (
+        PEOPLE_LABEL,
         ZoomParams,
         ZoomSpec,
         answer_key_inputs,
         answer_path,
         ask_zoom,
         build_clip,
+        people_box,
     )
 
     s, cfg = env.s, env.s.tools.eval
@@ -508,6 +500,12 @@ async def g3(env: Env) -> dict:
     ctxs = {(vi, v): video_ctx(env, vi, v, None) for vi in s.models.vision for v in vids}
     durations = {v: ctxs[(s.models.vision[0], v)].video(v).duration_s for v in vids}
     items = build_items(ev, durations, cfg.seed, cfg.neg_min_gap_s)
+    if env.args.videos:
+        chosen = set(env.args.videos.split(","))
+        unknown = chosen - set(vids)
+        if unknown:
+            raise SystemExit(f"--videos not in the dev events: {sorted(unknown)}")
+        items = [i for i in items if i.video_id in chosen]
     if env.args.limit:
         keep = set(sorted({i.event_id for i in items})[: env.args.limit])
         items = [i for i in items if i.event_id in keep]
@@ -558,8 +556,8 @@ async def g3(env: Env) -> dict:
                     a2, b2, _ = plan_span(a, b, durations[it.video_id], p)
                     from anveshan.tools.frames import frames_for
 
-                    box = person_box(env, ctx, it.video_id, a2, b2) if zs.region == "crop" else None
-                    label = "the area where people are" if box else "whole frame"
+                    box = people_box(ctx, it.video_id, a2, b2) if zs.region == "crop" else None
+                    label = PEOPLE_LABEL if box else "whole frame"
                     spec = ZoomSpec(it.video_id, ctx.video_sha(it.video_id), a2, b2,
                                     frames_for(b2 - a2, p.max_frames, p.max_fps), box, label, p)
                     b_jobs.append((zs, it, spec))
@@ -600,7 +598,9 @@ async def g3(env: Env) -> dict:
     gemini_ok = total <= cfg.gemini_cost_confirm_usd or env.args.yes
     if not gemini_ok:
         cmd = (f"uv run python -m anveshan.eval.tool_eval run --steps g3 --run {env.run.relative_to(ROOT)} --yes"
-               + (f" --limit {env.args.limit}" if env.args.limit else ""))
+               + (f" --limit {env.args.limit}" if env.args.limit else "")
+               + (f" --videos {env.args.videos}" if env.args.videos else "")
+               + (f" --gemini-settings {env.args.gemini_settings}" if env.args.gemini_settings else ""))
         out["refused"] = {"estimate_usd": round(total, 2), "limit_usd": cfg.gemini_cost_confirm_usd, "rerun": cmd}
         out["skipped"].append(f"all Gemini calls: estimate ${total:.2f} > ${cfg.gemini_cost_confirm_usd:.2f} "
                               f"without --yes (rerun: {cmd})")
@@ -648,6 +648,7 @@ async def g3(env: Env) -> dict:
                      "latency_s": sum(c.latency_s for c in calls), "cached": all(c.cached for c in calls)})
         out["zoom_render_chars"] += [len(c.answer.evidence) + 200 for c in calls if c.answer]
     out["spent_usd"] = round(spent["usd"], 4)
+    out["items"] = [asdict(it) | {"question": it.question} for it in items]
     out["answers"] = [{k: v for k, v in r.items() if k not in ("zs", "it")} for r in rows]
     out["report"] = g3_report(env, items, rows) if rows else {}
     return out
@@ -783,8 +784,9 @@ def summary_md(run: Path) -> str:
         for m, x in r["tags"].items():
             med = float(np.median(x["pos_rerank"])) if x["pos_rerank"] else float("nan")
             th = x.get("threshold")
-            L.append(f"| {m} | {x['n_positive']} | {med:.2f} | {x.get('auroc_rerank', 'skipped') if 'skipped' not in x else 'skipped'} | "
-                     f"{x.get('auroc_cosine', '—') if 'skipped' not in x else '—'} | "
+            ar = "skipped" if "skipped" in x else f"{x['auroc_rerank']:.3f}"
+            ac = "—" if "skipped" in x else f"{x['auroc_cosine']:.3f}"
+            L.append(f"| {m} | {x['n_positive']} | {med:.2f} | {ar} | {ac} | "
                      f"{(f'{th['threshold']:.2f} (recall {pct(th['recall'])})' if th else '—')} | "
                      f"{x['context_auroc_correct_vs_wrong_top1']:.3f} |")
         for m, x in r["tags"].items():
@@ -825,9 +827,20 @@ def summary_md(run: Path) -> str:
     if "g3" in res:
         r = res["g3"]
         L.append("## G3 — zoom: accurate, and better than captions?\n")
-        L.append(f"Items: {r['n_items']} (same-video negatives overlapping another UCA span: "
-                 f"{r['neg_same_overlapping_other_uca']}). Gemini estimate (upper bound): {r['gemini_estimate_usd']}; "
-                 f"spent ${r.get('spent_usd', 0):.3f}.\n")
+        n = r["n_items"]
+        L.append("Each item is a (UCA sentence, time span) pair asked as a yes/no question: **positive** = the "
+                 "sentence's own span; **neg (same video)** = the same sentence over a span of equal length elsewhere "
+                 "in the video (at least 2 s from the event); **neg (other sentence)** = the event's own span with a "
+                 "sentence from a video of another category. Arm A answers from the captions "
+                 "(timeline text), arm B from zoom_in on the footage.\n")
+        L.append(f"Items: {n['positive']} positive, {n['neg_same']} same-video negatives "
+                 f"({r['neg_same_overlapping_other_uca']} of them overlap another UCA sentence's span), "
+                 f"{n['neg_other']} other-sentence negatives. Spent **${r.get('spent_usd', 0):.3f}**.\n")
+        est = r.get("gemini_estimate_usd", {})
+        if est:
+            L.append("| Gemini cost estimate (upper bound: every answer at the token cap) | USD |\n|---|---|")
+            L += [f"| {k} | {v:.2f} |" for k, v in est.items() if k != "total_upper_bound"]
+            L.append(f"| **total** | **{est.get('total_upper_bound', 0):.2f}** |\n")
         for x in r["skipped"]:
             L.append(f"- skipped: {x}")
         for vi, x in r.get("report", {}).items():
@@ -857,6 +870,35 @@ def summary_md(run: Path) -> str:
     return "\n".join(L) + "\n"
 
 
+def g3_answers_md(r: dict) -> str:
+    """Every G3 question with every arm's answer and evidence, grouped by UCA event: for reading by hand."""
+    ans: dict[str, list[dict]] = {}
+    for a in r["answers"]:
+        ans.setdefault(a["item_id"], []).append(a)
+    sets = {"positive": "POSITIVE (should be yes)", "neg_same": "NEG same video (should be no)",
+            "neg_other": "NEG other sentence (should be no)"}
+    L = ["# G3 answers by question\n", ("✓ = the answer is right for this item (yes on a positive, no on a negative); "
+         "? = unclear. Arm B evidence joins the chunks of a long span with ' | '.\n")]
+    by_event: dict[str, list[dict]] = {}
+    for it in r["items"]:
+        by_event.setdefault(it["event_id"], []).append(it)
+    for eid, its in by_event.items():
+        L.append(f"## {eid}\n")
+        for it in its:
+            want = "yes" if it["set"] == "positive" else "no"
+            ov = " — overlaps another UCA span" if it.get("overlaps_other_uca") else ""
+            L.append(f"### {sets[it['set']]}: {it['start']:.1f}–{it['end']:.1f} s{ov}\n")
+            L.append(f"> {it['question']}\n")
+            L.append("| arm | config | answer | evidence | clip |\n|---|---|---|---|---|")
+            for a in sorted(ans.get(it["item_id"], []), key=lambda a: (a["vision"], a["arm"], a["config"])):
+                mark = "✓" if a["answer"] == want else ("?" if a["answer"] == "unclear" else "✗")
+                ev = (a.get("evidence") or "").replace("|", "/").replace("\n", " ")
+                clip = f"`{a['clip_path']}`" if a.get("clip_path") else ""
+                L.append(f"| {a['vision']} {a['arm']} | {a['config']} | {mark} {a['answer']} | {ev} | {clip} |")
+            L.append("")
+    return "\n".join(L) + "\n"
+
+
 # ---------------------------------------------------------------- main
 
 
@@ -870,6 +912,8 @@ async def run_steps(env: Env, steps: list[str]) -> None:
         res["seconds"] = round(time.monotonic() - t0, 1)
         env.result(st, res)
         (env.run / "summary.md").write_text(summary_md(env.run))
+        if st == "g3" and res.get("items"):
+            (env.run / "g3_answers.md").write_text(g3_answers_md(res))
 
 
 def main(argv=None) -> int:
@@ -880,6 +924,7 @@ def main(argv=None) -> int:
     r.add_argument("--run", type=Path, help="add to an existing run folder")
     r.add_argument("--yes", action="store_true", help="allow Gemini calls above tools.eval.gemini_cost_confirm_usd")
     r.add_argument("--limit", type=int, default=0, help="G3: only the first N UCA events (smoke test)")
+    r.add_argument("--videos", default="", help="G3: only these dev videos (comma-separated video ids)")
     r.add_argument("--gemini-settings", default="", help="G3: only these Gemini zoom settings (comma-separated names)")
     args = ap.parse_args(argv)
     s = load_settings()

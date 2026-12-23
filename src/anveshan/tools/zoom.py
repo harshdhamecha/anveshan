@@ -155,9 +155,24 @@ def load_detections(path: str) -> pl.DataFrame:
     return pl.read_parquet(path, columns=["t", "track_id", "class_name", "conf", "x1", "y1", "x2", "y2"])
 
 
+PEOPLE_LABEL = "the area where people are"
+
+
+def people_box(ctx: ToolContext, video_id: str, start: float, end: float) -> tuple[int, int, int, int] | None:
+    """Padded union of every person box in [start, end] (tools.tracks.person_classes); None if no one is seen."""
+    s = ctx.s
+    d = load_detections(str(ctx.perception_dir(video_id) / "detections.parquet")).filter(
+        pl.col("class_name").is_in(s.tools.tracks.person_classes) & (pl.col("t") >= start) & (pl.col("t") <= end))
+    box = boxes_union(d)
+    w, h = ctx.frame_size(video_id)
+    return None if box is None else pad_box(box, w, h, s.tools.zoom.crop_pad_frac)
+
+
 def parse_region(region: str | None) -> tuple[str, str | None]:
-    """('whole', None) | ('third', name) | ('track', handle)."""
-    if region is None or region.lower() in ("whole", "whole frame", "none", "all"):
+    """('default', None) | ('whole', None) | ('third', name) | ('track', handle)."""
+    if region is None or not region.strip():
+        return "default", None
+    if region.strip().lower() in ("whole", "whole frame", "none", "all"):
         return "whole", None
     r = region.strip().lower()
     if r == "center":
@@ -166,8 +181,8 @@ def parse_region(region: str | None) -> tuple[str, str | None]:
         return "third", r
     if r.startswith("t") and r[1:].isdigit():
         return "track", region.strip().upper()
-    raise ToolUsageError(f"region {region!r} is not one of {', '.join(REGION_THIRDS)} or a track handle like T3 "
-                         "from list_tracks; leave it out to see the whole frame")
+    raise ToolUsageError(f"region {region!r} is not one of {', '.join(REGION_THIRDS)}, whole, or a track handle like "
+                         "T3 from list_tracks")
 
 
 # ---------------------------------------------------------------- clips
@@ -409,7 +424,10 @@ class ZoomResult(BaseModel):
 def resolve_region(ctx: ToolContext, video_id: str, region: str | None, start: float, end: float,
                    p: ZoomParams) -> tuple[tuple[int, int, int, int] | None, str]:
     kind, val = parse_region(region)
-    if kind == "whole":
+    if kind == "default" and ctx.s.tools.zoom.default_region == "people":
+        box = people_box(ctx, video_id, start, end)
+        return (box, PEOPLE_LABEL) if box is not None else (None, "whole frame")
+    if kind in ("default", "whole"):
         return None, "whole frame"
     w, h = ctx.frame_size(video_id)
     if kind == "third":

@@ -43,7 +43,9 @@ def prompt_values(s) -> dict[str, str]:
         "search_k": tl.search.k, "search_max_k": tl.search.max_k, "timeline_max_events": tl.timeline.max_events,
         "zoom_max_frames": z.max_frames, "zoom_max_fps": float(z.max_fps), "zoom_min_span_s": z.min_span_s,
         "zoom_max_span_s": z.max_span_s, "track_step_s": 1 / s.perception.sample_fps,
-        "clip_pad_s": tl.clip.pad_s}.items()}
+        "clip_pad_s": tl.clip.pad_s,
+        "zoom_default_region": ("the area where the tracked people are in the span (the whole frame if no one is "
+                                "tracked)" if z.default_region == "people" else "the whole frame")}.items()}
 
 
 def load_tool_prompts(version: int, values: dict[str, str] | None = None) -> ToolPrompts:
