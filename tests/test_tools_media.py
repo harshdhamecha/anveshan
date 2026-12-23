@@ -105,7 +105,7 @@ def test_gemini_zoom_frames_rate_and_widening(tmp_path, video):
 
 def test_qwen_zoom_plays_at_the_server_rate_and_upscales(tmp_path, video):
     ctx = make_ctx(tmp_path, video, vision="qwen")
-    out = zoom(ctx, from_s=2.0, to_s=6.0)
+    out = zoom(ctx, from_s=2.0, to_s=6.0, region="whole")
     assert out.result.n_frames == 20
     assert ctx.vision_client.calls[0]["fps"] == ctx.s.captioning.qwen.server_video_fps
     meta = json.loads(next((tmp_path / "zoom" / "clips" / "V1").glob("*.json")).read_text())
@@ -153,6 +153,15 @@ def test_too_long_span_and_region_crops(tmp_path, video):
     assert "not visible" in zoom(ctx, from_s=4.0, to_s=6.0, region="T2").text
     left = zoom(ctx, from_s=4.0, to_s=6.0, region="left")
     assert left.result.region == "the left third"
+
+
+def test_default_region_is_the_people_area(tmp_path, video):
+    ctx = make_ctx(tmp_path, video)
+    assert ctx.s.tools.zoom.default_region == "people"
+    out = zoom(ctx, from_s=4.0, to_s=6.0)  # T1 (person) is seen here
+    assert out.result.region == "the area where people are"
+    assert zoom(ctx, from_s=4.0, to_s=6.0, region="whole").result.region == "whole frame"
+    assert zoom(ctx, from_s=10.0, to_s=14.0).result.region == "whole frame"  # no person tracked
 
 
 def test_invalid_output_twice_is_a_model_error_and_not_charged(tmp_path, video):

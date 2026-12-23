@@ -42,7 +42,7 @@ from anveshan.tools.zoom import (
 )
 
 S = load_settings()
-SNAPSHOT = Path(__file__).with_name("snapshots") / "tool_schemas_v1.json"
+SNAPSHOT = Path(__file__).with_name("snapshots") / f"tool_schemas_v{S.tools.prompt_version}.json"
 
 
 # ---------------------------------------------------------------- frames and budget
@@ -150,7 +150,8 @@ def test_regions():
     assert region_box("bottom", 320, 240) == (0, 160, 320, 240)
     assert pad_box((100, 100, 130, 180), 320, 240, 0.1) == (68, 68, 162, 212)
     assert pad_box((0, 0, 30, 30), 320, 240, 0.1) == (0, 0, 62, 62)
-    assert parse_region(None) == ("whole", None)
+    assert parse_region(None) == ("default", None)
+    assert parse_region("Whole") == ("whole", None)
     assert parse_region("Center") == ("third", "centre")
     assert parse_region("t3") == ("track", "T3")
     with pytest.raises(ToolUsageError, match="not one of"):
