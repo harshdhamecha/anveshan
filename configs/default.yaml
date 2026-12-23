@@ -220,7 +220,7 @@ index:                            # stage 4: event index in Postgres + pgvector 
         timeout_s: 60
 
 tools:                            # stage 5: agent tools (anveshan.tools; decision 0016)
-  prompt_version: 1               # docs/prompts/tools_v<N>.md: every tool and argument description (a prompt)
+  prompt_version: 2               # docs/prompts/tools_v<N>.md: every tool and argument description (a prompt)
   window_set: gated               # search / timeline see what production sees (gate-kept windows only)
   search:
     k: 5                          # default results per search (= Stage 4 and the RAG baseline)
@@ -239,6 +239,8 @@ tools:                            # stage 5: agent tools (anveshan.tools; decisi
     max_tokens: 400               # output cap of one zoom answer
     upscale: {gemini: 1, qwen: 2} # whole-frame resize factor per vision model (Qwen 2x: decision 0009)
     gemini_media_resolution: MEDIA_RESOLUTION_LOW   # set from the Stage 5a G3 evaluation
+    default_region: people        # region left out: crop to where tracked people are in the span (whole frame if
+                                  # none); `whole` = the whole frame. Stage 5a G3: crop 56% vs whole 48% yes on positives
     crop_pad_frac: 0.1            # region crops are padded by this share of the frame's longer side
     crop_long_side: 640           # a crop is resized so its longer side is this many px
     interpolation: cubic
@@ -271,7 +273,7 @@ tools:                            # stage 5: agent tools (anveshan.tools; decisi
       max_frames: [16, 32]
       region: [whole, crop]
     gemini_settings:              # G3 zoom settings, Gemini (paid; cost guard above)
-      media_resolution: [MEDIA_RESOLUTION_LOW, MEDIA_RESOLUTION_MEDIUM]
+      media_resolution: [MEDIA_RESOLUTION_LOW]   # MEDIUM dropped after G3 (not better, dearer)
       max_frames: [32]
       region: [whole, crop]
 
