@@ -105,6 +105,19 @@ def test_search_scope_and_handles(conn):
     assert "say which video" in run(ctx_for(conn, video=None), "search_events", {"query": "x"}).text
 
 
+def test_several_splits(conn):
+    """An MCP context (decision 0018) serves videos of every listed split; the eval's context only its own."""
+    conn.execute("UPDATE videos SET split = 'test' WHERE video_id = 'vidB'")
+    one = ctx_for(conn, video=None, surface="mcp")
+    out = run(one, "get_timeline", {"video": "vidB", "from_s": 0, "to_s": 8})
+    assert out.error_kind == "usage" and "no video 'vidB' in the dev index" in out.text
+    both = ToolContext(S_, conn, "dev", "gemini", None, embedder=EMB["fake-a"], surface="mcp", splits=("dev", "test"))
+    assert run(both, "get_timeline", {"video": "vidB", "from_s": 0, "to_s": 8}).error_kind is None
+    assert run(both, "get_timeline", {"video": "vidA", "from_s": 0, "to_s": 8}).error_kind is None
+    out = run(both, "get_timeline", {"video": "nope", "from_s": 0, "to_s": 8})
+    assert out.error_kind == "usage" and "no video 'nope' in the indexed videos" in out.text
+
+
 def test_timeline_order_collapse_and_coverage(conn):
     out = run(ctx_for(conn), "get_timeline", {"from_s": 0, "to_s": 70})
     r = out.result

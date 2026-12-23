@@ -137,6 +137,22 @@ def test_budget_and_call_cap(tmp_path, video):
     assert "budget is used up" in zoom(ctx2, from_s=1.0, to_s=3.0).text
 
 
+def test_per_context_budget_overrides_the_eval_budget(tmp_path, video):
+    """MCP sessions (decision 0018) carry their own budget; a context without one keeps tools.zoom's."""
+    ctx = make_ctx(tmp_path, video)
+    ctx.surface, ctx.frame_budget, ctx.max_calls = "mcp", 1600, 50
+    for i in range(4):  # 4 calls would end the eval's budget (96 frames, 4 calls); a session has 50
+        assert zoom(ctx, from_s=float(i * 2), to_s=float(i * 2 + 8)).error_kind is None
+    assert (ctx.frames_left, ctx.calls_left) == (1600 - 4 * 32, 46)
+    ctx.zoom_calls = 50
+    out = zoom(ctx, from_s=1.0, to_s=3.0)
+    assert out.error_kind == "usage" and "(50 of 50 calls); start a new session to reset it" in out.text
+    plain = make_ctx(tmp_path / "b", video)
+    assert (plain.frames_left, plain.calls_left) == (plain.s.tools.zoom.frame_budget, plain.s.tools.zoom.max_calls)
+    plain.zoom_calls = plain.s.tools.zoom.max_calls
+    assert zoom(plain, from_s=1.0, to_s=3.0).text.endswith("calls); answer from what you have")
+
+
 def test_too_long_span_and_region_crops(tmp_path, video):
     ctx = make_ctx(tmp_path, video)
     assert "16 s at most" in zoom(ctx, from_s=0.0, to_s=20.0).text

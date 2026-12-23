@@ -65,6 +65,7 @@ def test_budget_line_text():
     assert budget_line(64, 3, 32, 5, 2) == "frames left: 64 → fits 2 zooms of 16 s, 2 of 8 s, or 3 of 4 s; zoom calls left: 3"
     assert "used up" in budget_line(5, 3, 32, 5, 2)
     assert "used up" in budget_line(96, 0, 32, 5, 2)
+    assert budget_line(96, 0, 32, 5, 2, "start a new session").endswith("used up; start a new session")
 
 
 # ---------------------------------------------------------------- coverage
