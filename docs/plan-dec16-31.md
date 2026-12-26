@@ -65,12 +65,14 @@ accuracy (Qwen needs vLLM; Gemini ≈ $10, refused above $2 without `--yes`).
 **5b done 2026-12-23** (decision 0018): `src/anveshan/mcp_server/` over the low-level SDK `Server`, stdio and
 streamable HTTP, resources + `investigate` prompt (`docs/prompts/mcp_v1.md`). stdio ready in 0.51 s. Claude
 Code smoke test on Vandalism036_x264 answered with 4 zoom checks ($0.009) despite the reranker being down.
-Stage 6a not started.
 **Learn:** MCP: tools, resources, the stdio vs streamable-HTTP transports, and how Claude Desktop/Claude Code discover tools.
 **Build:** `src/anveshan/mcp_server/server.py` (official Python SDK, both transports) wrapping the Stage 5 functions. Smoke test it from Claude Code/Claude Desktop with one real question. That is the first "it works" moment.
 **Afternoon:** start Stage 6. Write generators for Level 1 (a UCA sentence → its window) and Level 3 (sentences from other videos, filtered by an LLM check that they don't happen).
 
 ### Dec 22: Stage 6b question set
+**Stage 6 done 2026-12-26** (decision 0019): `eval/questions_dev_v6.json` (617 questions) and
+`eval/questions_test_v3.json` (1,788). Hand-check of 50 test events: about 20% wrong answers or bad questions,
+fixed where found; report that share next to the final scores.
 **Learn:** building a synthetic eval set: leakage, negatives with the order swapped, how a rephrase can change the meaning, and how many questions a given CI width needs.
 **Build:** Level 2 templates ("right after A?", "does B happen after A?" with swapped negatives). Rephrase with an LLM, keeping the GT fixed (reuse the Anthropic client in `eval/judge.py`). Write `eval/questions_v1.json` with dev and test splits, plus a generator in `src/anveshan/eval/questions.py`.
 **Your manual work (about 2 h):** hand-check 50 questions and drop or fix the ambiguous ones. That review creates `questions_v2`; v1 is never edited.
@@ -82,7 +84,7 @@ Stage 6a not started.
 
 ### Dec 24: Stage 7b, agent loop (Gemini planner)
 **Learn:** function calling on the wire (OpenAI-style `tools`/`tool_calls` messages), loop structure, stop conditions, the step and token budget, context growth, and forced final answers.
-**Build:** `src/anveshan/agent/{loop.py, prompts, trace.py}`: about 200 lines, by hand, no framework. Every step goes to JSONL (tool, args, result, tokens, latency). The system prompt lives in `docs/prompts/agent_v1.md`. Run on dev and compare with RAG per level.
+**Build:** `src/anveshan/agent/{loop.py, prompts, trace.py}`: built with LangChain's agent API on LangGraph (changed 2026-12-26; it was to be written by hand). Every step goes to JSONL (tool, args, result, tokens, latency). The system prompt lives in `docs/prompts/agent_v1.md`. Run on dev and compare with RAG per level.
 
 ### Dec 25: Stage 7c, open planner + fairness
 **Learn:** how vLLM's tool-call parsers (hermes) turn text into calls, why small models loop, and how to keep prompts identical across planners.
