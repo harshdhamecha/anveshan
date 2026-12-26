@@ -207,7 +207,8 @@ Claude Code on Vandalism036 (7 calls, $0.009).
 
 1. **Baseline** (half a day): embed the question, fetch the top 5 events, answer once in JSON
    (answer, time window, not_found). Everything is measured against this.
-2. **Agent loop**, written by hand in about 200 lines without LangChain, so every line can be
+2. **Agent loop**, built with LangChain's agent API on LangGraph (changed 2026-12-26; the first plan was
+   about 200 lines by hand). The steps must still be understood well enough that every one can be
    explained in an interview:
    - a system prompt describing the tools and the rules
    - native function calling where the model supports it
