@@ -40,6 +40,7 @@ needed to compare with the agent in Stage 7b.
 | Planner model | Gemini (`models.planner.gemini`) |
 | Caption sets | both: Gemini and Qwen x2-v2 |
 | Split | dev only |
+| Traces | full copy of every question on disk, and on LangSmith as far as the free plan goes. Never pay (2026-12-26) |
 
 ## 3. What exists
 
@@ -103,11 +104,24 @@ Pure functions with no database or model:
 5. **Infrastructure failures** (server down, rate limit after retries) are not wrong answers. List them, and let
    `--resume <run>` run only those. A score table with missing questions says so at the top.
 6. **Outputs** in a `runlog.start_run` folder: `manifest.json` (config, git, question file, prompt version, model
-   version), `answers.jsonl`, `traces.jsonl`, `scores.parquet`, `summary.md`.
-7. A trace holds: the question, the hits (event key, handle, times, similarity, rerank score), the exact text sent,
+   version, LangSmith project), `answers.jsonl`, `traces.jsonl` (every question, in full), `scores.parquet`,
+   `summary.md`.
+   `answers.jsonl` keeps only what scoring, Part D and `--resume` need: question id, answer, the hits' event keys,
+   handles and times, tokens, cost, latency, and the LangSmith run id.
+7. A trace (one per question, on disk and on LangSmith) holds: the question, the hits (event key, handle, times, similarity, rerank score), the exact text sent,
    the raw reply, the parsed answer, retries, tokens, cost and latency per step.
 8. **Cost guard:** estimate first, and refuse above the configured limit without `--yes`.
-9. LangChain's hosted tracing (LangSmith) stays off. Traces stay on disk.
+9. **LangSmith tracing** is on for harness runs and off in tests.
+   - `LANGSMITH_API_KEY` comes from `.env` (typed in `config.py`, added to `.env.example`); the project name comes from
+     config. Missing key: stop before the first question.
+   - Tag each trace with the run folder, system, planner, caption set, question id, type and wording, so 7b's agent
+     traces can be compared with these. Tags are never sent to the model.
+   - Send text only: question, captions, prompt, reply. No video, frames or keys.
+   - Send everything that is still queued before the program exits, and report how many traces arrived.
+   - Tracing trouble must not change an answer or a score.
+   - Free plan: 5,000 traces a month, kept 14 days. Count what earlier runs sent this month and stop sending at the
+     limit; the rest is on disk only. Print how many a run will send.
+   - `--no-langsmith` runs with the disk copy only.
 
 ### Part D — Checks in the summary
 

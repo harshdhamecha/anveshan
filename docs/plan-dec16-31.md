@@ -91,7 +91,7 @@ fixed where found; report that share next to the final scores.
 **Build:** the Qwen planner via `serving/serve.sh` (as decided Dec 19). Run the full dev grid of 8 configs once, briefly, to make sure nothing crashes.
 
 ### Dec 26: away, unattended
-- The **full dev grid** runs (8 configs), all tracing to disk. Optionally, an unattended Claude session polishes the frontend against the real API.
+- The **full dev grid** runs (8 configs), tracing to LangSmith (changed 2026-12-26; 8 × 617 questions ≈ the free plan's 5,000 traces a month). Optionally, an unattended Claude session polishes the frontend against the real API.
 
 ### Dec 27: Stage 8a, error analysis
 **Learn:** failure taxonomies, and where fixing on dev turns into overfitting.
