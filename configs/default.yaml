@@ -482,6 +482,40 @@ eval:
     n_failures: 10
     latency_warmup: 20
     latency_runs: 200
+  questions:                      # stage 6: anveshan.eval.questions (docs/prompts/stage6-questions-prompt.md)
+    annotations:                  # ground truth per split
+      dev: data/annotations/uca/dev_v1.json
+      test: data/annotations/uca/test_v1.json
+    seed: 42
+    sizes:                        # events; each gives an easy, a medium and a hard question. never_same / never_other:
+                                  # borrowed from the same / a different category. Level 0 uses every video
+      dev: {find: 100, next: 50, order_yes: 10, order_no: 10, never_same: 15, never_other: 15}
+      test: {find: 300, next: 140, order_yes: 30, order_no: 30, never_same: 40, never_other: 40}
+      preview: {find: 6, next: 6, order_yes: 2, order_no: 2, never_same: 2, never_other: 2}   # Stop 1, from dev
+    next_max_gap_s: 1.0           # "what happens next" only uses pairs at most this far apart (order uses the rest)
+    max_matches: 3                # a find question matching more moments than this is too vague
+    min_sentence_words: 9         # shorter UCA sentences leave no room for three different wordings
+    max_length_ratio: {medium: 0.85, hard: 0.6}  # words, compared with the easy wording
+    hard_max_words: {find: 8, next: 10, order: 14, never: 8}   # "what happens after" uses 3 words
+    hard_typo_share: 0.5          # share of hard questions that get one spelling mistake (added by code, after the check)
+    appearance_words:             # not allowed in hard questions, except one when the question was too vague without
+      [black, white, red, blue, green, gray, grey, yellow, pink, purple, brown, orange, silver, plaid, striped, dark,
+       shirt, hat, cap, helmet, coat, jacket, vest, suit, uniform, uniforms, pants, shorts, skirt, dress,
+       sleeve, sleeves, sleeved, wearing, dressed, shirtless, hooded, hoodie, mask, masked, bald, tall, fat]
+    confusable_categories:        # level 0 never asks "was there X?" (answer no) about a video of a type sharing a group with X
+      - [Burglary, Robbery, Shoplifting, Stealing]
+      - [Abuse, Arrest, Assault, Fighting, Robbery, Shooting]
+      - [Arson, Burglary, Explosion, Vandalism]
+      - [Abuse, Explosion, RoadAccidents]
+      - [Arrest, Burglary, Shoplifting, Stealing, Vandalism]   # police may turn up
+    rewrite_model: claude-haiku-5-5   # entries of judge.models (prices and thinking come from there)
+    check_model: claude-sonnet-5-5    # fewer mistakes than Haiku (preview 2026-12-24). Not Gemini: it writes the captions
+    prompt_versions: {easy: 1, medium: 1, hard: 1, check: 1}   # docs/prompts/question_<name>_v<N>.md
+    max_tokens: 300               # output cap for every call; answers are far shorter
+    call_usd_estimate: 0.0001     # per rewrite_model call (measured 2026-12-24); scaled by input price for check_model
+    cost_confirm_usd: 1.0         # runs estimated above this need --yes
+    review_sizes: {find: 20, next: 12, order: 8, never: 10}   # Stop 2 hand-check: anveshan.eval.question_review_page
+    review_lead_s: 3.0            # its video buttons start this long before the moment
   retrieval_experiments:          # stage 4 follow-ups: anveshan.eval.retrieval_experiments (decisions 0012, 0015)
     text_variants:                # embedded-text templates compared (fields: who, action, where, objects, scene)
       who_action_where: "{who} {action}, {where}"
