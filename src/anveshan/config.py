@@ -4,7 +4,7 @@ Loads configs/default.yaml and .env into a single Pydantic settings object.
 
 Implemented sections: paths, perception, windows, gate (stage 1), captioning (stage 2), judge (stage 3a),
 eval.gate_eval, eval.judge_select, eval.caption_metrics, eval.gate_impact, index (stage 4), eval.retrieval,
-models and tools (stage 5). The other sections (vllm, indexing, agent) are still stubs and are ignored when loading; they will be filled in by the
+models and tools (stage 5), eval.questions (stage 6). The other sections (vllm, indexing, agent) are still stubs and are ignored when loading; they will be filled in by the
 stages that use them.
 
 Precedence (highest first): explicit kwargs, environment variables, .env, YAML. Environment overrides
@@ -853,6 +853,46 @@ class RetrievalExperimentsSettings(BaseModel):
     query_length_buckets: list[int] = Field(default_factory=lambda: [6, 10])
 
 
+QuestionKind = Literal["find", "next", "order_yes", "order_no", "never_same", "never_other"]
+
+
+class QuestionsSettings(BaseModel):
+    """Stage 6: the question set (anveshan.eval.questions)."""
+
+    annotations: dict[Literal["dev", "test"], Path]
+    seed: int = 42
+    sizes: dict[Literal["dev", "test", "preview"], dict[QuestionKind, int]]
+    next_max_gap_s: float = Field(ge=0)
+    max_matches: int = Field(ge=1)
+    min_sentence_words: int = Field(ge=1)
+    max_length_ratio: dict[Literal["medium", "hard"], float]
+    hard_max_words: dict[Literal["find", "next", "order", "never"], int]
+    hard_typo_share: float = Field(ge=0, le=1)
+    appearance_words: list[str]
+    confusable_categories: list[list[str]]
+    rewrite_model: str  # id or label in judge.models
+    check_model: str
+    prompt_versions: dict[Literal["easy", "medium", "hard", "check"], int]
+    max_tokens: int = Field(300, gt=0)
+    call_usd_estimate: float = Field(gt=0)
+    cost_confirm_usd: float = Field(1.0, ge=0)
+    review_sizes: dict[Literal["find", "next", "order", "never"], int]  # events on the hand-check page
+    review_lead_s: float = Field(3.0, ge=0)
+
+    @field_validator("annotations")
+    @classmethod
+    def _absolute(cls, v: dict[str, Path]) -> dict[str, Path]:
+        return {k: p if p.is_absolute() else ROOT / p for k, p in v.items()}
+
+    @field_validator("sizes")
+    @classmethod
+    def _balanced(cls, v: dict) -> dict:
+        for name, sizes in v.items():
+            if sizes.get("order_yes", 0) != sizes.get("order_no", 0):
+                raise ValueError(f"eval.questions.sizes.{name}: order_yes and order_no must be equal")
+        return v
+
+
 class EvalSettings(BaseModel):
     # Only the keys used by typed code are modelled; eval.selection etc. are read by scripts.
     gate_eval: GateEvalSettings | None = None
@@ -864,6 +904,7 @@ class EvalSettings(BaseModel):
     qwen_tuning: QwenTuningSettings | None = None
     retrieval: RetrievalSettings | None = None
     retrieval_experiments: RetrievalExperimentsSettings | None = None
+    questions: QuestionsSettings | None = None
 
 
 # ---------------------------------------------------------------- root
