@@ -433,9 +433,24 @@ VisionName = Literal["gemini", "qwen"]  # each is a captioning.<name> block: its
 
 
 class PlannerModelSettings(BaseModel):
-    provider: Literal["gemini", "vllm"]
+    provider: Literal["gemini", "vllm", "claude_code"]
     model: str
     base_url: str | None = None
+    thinking_budget: int | None = None
+    thinking_level: Literal["low", "medium", "high"] | None = None
+    max_tokens: int | None = Field(None, gt=0)  # instead of the caller's cap
+    seed: int | None = None  # vllm only
+    sampling: dict[str, float] = Field(default_factory=dict)  # vllm only: sent with each request; empty: the model's own
+    enable_thinking: bool | None = None  # vllm only: the chat template's switch; None: the template's default
+    timeout_s: float = Field(180, gt=0)  # not for Gemini: its timeout is captioning.gemini.timeout_s
+    effort: Literal["low", "medium", "high"] = "medium"  # claude_code only
+    concurrency: int = Field(4, ge=1)  # claude_code only
+
+    @model_validator(mode="after")
+    def _one_thinking_knob(self) -> "PlannerModelSettings":
+        if self.thinking_budget is not None and self.thinking_level is not None:
+            raise ValueError(f"planner {self.model}: set only one of thinking_budget and thinking_level")
+        return self
 
     @model_validator(mode="after")
     def _url(self) -> "PlannerModelSettings":
@@ -589,6 +604,20 @@ class IndexingSettings(BaseModel):
 
 class AgentSettings(BaseModel):
     pass
+
+
+class RagSettings(BaseModel):
+    prompt_version: int = Field(ge=1)
+    k: int = Field(ge=1)
+    caption_order: Literal["match", "time"]
+    max_tokens: int = Field(gt=0)
+
+
+class LangSmithSettings(BaseModel):
+    endpoint: str
+    project: str
+    monthly_traces: int = Field(ge=0)
+    flush_timeout_s: float = Field(gt=0)
 
 
 class GateEvalAnnotations(BaseModel):
@@ -893,6 +922,36 @@ class QuestionsSettings(BaseModel):
         return v
 
 
+class HarnessSettings(BaseModel):
+    """Stage 7a: anveshan.eval.harness."""
+
+    questions: dict[Literal["dev", "test"], Path]
+    groups: Path
+    iou_thresholds: list[float]
+    main_iou: float = Field(gt=0, le=1)
+    concurrency: int = Field(ge=1)
+    n_boot: int = Field(gt=0)
+    seed: int = 42
+    usd_per_question: dict[str, float]
+    cost_confirm_usd: float = Field(ge=0)
+
+    @field_validator("questions")
+    @classmethod
+    def _absolute(cls, v: dict[str, Path]) -> dict[str, Path]:
+        return {k: p if p.is_absolute() else ROOT / p for k, p in v.items()}
+
+    @field_validator("groups")
+    @classmethod
+    def _groups(cls, v: Path) -> Path:
+        return v if v.is_absolute() else ROOT / v
+
+    @model_validator(mode="after")
+    def _main(self) -> "HarnessSettings":
+        if self.main_iou not in self.iou_thresholds:
+            raise ValueError("eval.harness.main_iou must be one of iou_thresholds")
+        return self
+
+
 class EvalSettings(BaseModel):
     # Only the keys used by typed code are modelled; eval.selection etc. are read by scripts.
     gate_eval: GateEvalSettings | None = None
@@ -905,6 +964,7 @@ class EvalSettings(BaseModel):
     retrieval: RetrievalSettings | None = None
     retrieval_experiments: RetrievalExperimentsSettings | None = None
     questions: QuestionsSettings | None = None
+    harness: HarnessSettings | None = None
 
 
 # ---------------------------------------------------------------- root
@@ -922,10 +982,13 @@ class Settings(BaseSettings):
     models: ModelsSettings = Field(default_factory=ModelsSettings)
     tools: ToolsSettings | None = None
     mcp: McpSettings | None = None
+    rag: RagSettings | None = None
+    langsmith: LangSmithSettings | None = None
     # From .env (no prefix). SecretStr keeps them out of reprs and logs.
     gemini_api_key: SecretStr | None = Field(None, validation_alias="GEMINI_API_KEY")
     anthropic_api_key: SecretStr | None = Field(None, validation_alias="ANTHROPIC_API_KEY")
     postgres_password: SecretStr | None = Field(None, validation_alias="POSTGRES_PASSWORD")
+    langsmith_api_key: SecretStr | None = Field(None, validation_alias="LANGSMITH_API_KEY")
 
     model_config = SettingsConfigDict(
         yaml_file=DEFAULT_CONFIG,

@@ -27,11 +27,39 @@ models:                           # the two roles of the 2x2 grid (design doc); 
   planner:                        # LLM that drives the agent loop and the RAG baseline (Stage 7 extends this)
     gemini:
       provider: gemini
-      model: gemini-3.8-flash
+      model: gemini-3.8-flash     # retries, timeout and prices: captioning.gemini (the same model)
+      thinking_budget: 0          # as for captions: the lowest setting; it can still think a little, billed as output
+      thinking_level: null        # low | medium | high instead of a budget; set only one
     qwen:                         # Qwen3-VL-8B as planner too: one 16 GB GPU serves one model (Stage 5a plan)
-      provider: vllm
+      provider: vllm              # sampling: the model's own defaults, as for captions (temperature 0 caused loops)
       model: Qwen/Qwen3-VL-8B-Instruct-FP8
       base_url: http://localhost:8000/v1
+      max_tokens: 1024            # instead of rag.max_tokens: answers take ~200, and an attempt stuck on whitespace ends
+      seed: 42
+      timeout_s: 180
+    qwen35:                       # serving/serve.sh qwen35-text
+      provider: vllm
+      model: RedHatAI/Qwen3.5-9B-FP8-dynamic
+      base_url: http://localhost:8000/v1
+      sampling: {temperature: 0.7, top_p: 0.8, top_k: 20, presence_penalty: 1.5}   # Qwen's advice without thinking; the checkpoint has no defaults
+      enable_thinking: false      # it thinks by default; off, as for the other planners
+      max_tokens: 1024
+      seed: 42
+      timeout_s: 180
+    gemma4:                       # serving/serve.sh gemma4-text. Google's own 4-bit version; sampling: its own defaults
+      provider: vllm
+      model: google/gemma-4-12B-it-qat-w4a16-ct
+      base_url: http://localhost:8000/v1
+      enable_thinking: false
+      max_tokens: 1024
+      seed: 42
+      timeout_s: 180
+    sonnet:                       # through Claude Code (`claude -p`): uses the Claude plan's limits, no API key
+      provider: claude_code
+      model: claude-sonnet-5-5
+      effort: medium
+      concurrency: 4              # each call is its own process
+      timeout_s: 180
 
 indexing:
   frames_per_window: 4            # frames sent to the VLM per window
@@ -294,6 +322,18 @@ mcp:                              # stage 5b: MCP server (anveshan.mcp_server; d
     session_idle_s: 1800          # the SDK closes a session idle this long; its tool context goes with it
     max_sessions: 8
 
+rag:                              # stage 7a: plain-RAG baseline (anveshan.agent.rag)
+  prompt_version: 2               # docs/prompts/rag_v<N>.md
+  k: 10                           # captions given to the model (5 -> 10: find 19% -> 24% on the tuning videos)
+  caption_order: match            # match: best match first | time: by start time, with the search rank shown (prompt v4)
+  max_tokens: 16384               # output cap per call, thinking included, so it must leave room for a thinking level
+
+langsmith:                        # hosted traces of eval runs, beside the full copy on disk (key: LANGSMITH_API_KEY)
+  endpoint: https://aws.api.smith.langchain.com   # the account's region (its web address is aws.smith.langchain.com)
+  project: anveshan
+  monthly_traces: 5000            # free plan. Runs stop sending at this many a month (counted from runs/), never pay
+  flush_timeout_s: 60
+
 agent:
   max_steps: 8                    # maximum tool-call iterations per question
   max_tokens_per_question: 16000  # token budget across all steps for one question
@@ -516,6 +556,17 @@ eval:
     cost_confirm_usd: 1.0         # runs estimated above this need --yes
     review_sizes: {find: 20, next: 12, order: 8, never: 10}   # Stop 2 hand-check: anveshan.eval.question_review_page
     review_lead_s: 3.0            # its video buttons start this long before the moment
+  harness:                        # stage 7a: anveshan.eval.harness, scores RAG and the agent on the question set
+    questions:
+      dev: eval/questions_dev_v6.json
+    groups: eval/dev_tuning_split_v1.json   # dev videos to tune on (12) and to confirm on (20); made for Stage 3c
+    iou_thresholds: [0.3, 0.5, 0.7]
+    main_iou: 0.5                 # a time answer is "correct" from here
+    concurrency: 8                # questions at a time; each has its own database connection
+    n_boot: 2000                  # paired bootstrap over videos (anveshan.eval.compare_runs)
+    seed: 42
+    usd_per_question: {rag: 0.002}   # estimate for the cost guard
+    cost_confirm_usd: 2.0         # runs estimated above this need --yes
   retrieval_experiments:          # stage 4 follow-ups: anveshan.eval.retrieval_experiments (decisions 0012, 0015)
     text_variants:                # embedded-text templates compared (fields: who, action, where, objects, scene)
       who_action_where: "{who} {action}, {where}"
