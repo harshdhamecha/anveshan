@@ -46,7 +46,7 @@ models:                           # the two roles of the 2x2 grid (design doc); 
       max_tokens: 1024
       seed: 42
       timeout_s: 180
-    gemma4:                       # serving/serve.sh gemma4-text. Google's own 4-bit version; sampling: its own defaults
+    gemma4:                       # the free planner (decision 0020). serving/serve.sh gemma4-text; sampling: its own defaults
       provider: vllm
       model: google/gemma-4-12B-it-qat-w4a16-ct
       base_url: http://localhost:8000/v1
