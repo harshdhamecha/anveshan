@@ -62,7 +62,7 @@ def test_fits_matches_what_the_budget_allows(left, calls):
 
 
 def test_budget_line_text():
-    assert budget_line(64, 3, 32, 5, 2) == "frames left: 64 → fits 2 zooms of 16 s, 2 of 8 s, or 3 of 4 s; zoom calls left: 3"
+    assert budget_line(64, 3, 32, 5, 2) == "frames left: 64 → fits 2 looks of 16 s, 2 of 8 s, or 3 of 4 s; look calls left: 3"
     assert "used up" in budget_line(5, 3, 32, 5, 2)
     assert "used up" in budget_line(96, 0, 32, 5, 2)
     assert budget_line(96, 0, 32, 5, 2, "start a new session").endswith("used up; start a new session")
@@ -228,10 +228,10 @@ def test_render_tracks_and_zoom():
     assert r.render() == ("person tracks in V1 0.0–20.0 s: 1\n"
                           "T1+T2    person     3.0–9.0 s  possibly the same (2 parts, 1 gap of 0.8 s); "
                           "entered (left edge) (left) → exited (right edge) (right)")
-    z = ZoomResult(video_id="V1", from_s=10, to_s=11, start_s=9.5, end_s=11.5, region="whole frame", n_frames=10,
+    z = ZoomResult(handle="Z1", video_id="V1", from_s=10, to_s=11, start_s=9.5, end_s=11.5, region="whole frame", n_frames=10,
                    answer="yes", evidence="a man pockets a phone", phase="late", notes=["note: widened"],
                    budget="frames left: 86 → …", clip_path=None, usage={})
-    assert z.render() == ("note: widened\nzoom V1 9.5–11.5 s, whole frame, 10 frames: yes (late)\n"
+    assert z.render() == ("note: widened\nZ1  zoom V1 9.5–11.5 s, whole frame, 10 frames: yes (late)\n"
                           "evidence: a man pockets a phone\nframes left: 86 → …")
 
 
@@ -246,7 +246,7 @@ class _Args(BaseModel):
 class _Res(BaseModel):
     v: int
 
-    def render(self):
+    def render(self, scoped=False):
         return f"v={self.v}"
 
 
@@ -264,7 +264,7 @@ class _Conn:
 
 
 def test_error_kinds(monkeypatch):
-    monkeypatch.setattr(registry, "tools_for", lambda surface: [ToolSpec("fake", _Args, _fn, frozenset({"agent"}))])
+    monkeypatch.setattr(registry, "tools_for", lambda surface, names=None: [ToolSpec("fake", _Args, _fn, frozenset({"agent"}))])
     ctx = ToolContext(S, _Conn(), "dev", "gemini")
     ok = asyncio.run(call_tool(ctx, "fake", {"x": 5}))
     assert (ok.text, ok.error_kind) == ("v=5", None)

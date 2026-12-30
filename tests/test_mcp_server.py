@@ -97,8 +97,7 @@ def test_tools_list_is_our_schemas_byte_for_byte():
         return (await c.list_tools()).tools
     (tools,) = serve(server, ("legacy", f))
     ours = {t["function"]["name"]: t["function"] for t in tool_schemas(S_, surface="mcp", scoped=False)}
-    assert [t.name for t in tools] == list(ours) == ["search_events", "get_timeline", "zoom_in", "list_tracks",
-                                                     "cut_clip"]
+    assert [t.name for t in tools] == list(ours) == ["search_events", "get_timeline", "zoom_in", "list_tracks", "cut_clip"]
     for t in tools:
         assert t.description == ours[t.name]["description"]
         assert json.dumps(t.input_schema, sort_keys=True) == json.dumps(ours[t.name]["parameters"], sort_keys=True)
@@ -176,7 +175,7 @@ def test_zoom_budget_is_per_session(conn):
         return await c.call_tool("zoom_in", {"video": "vidA", "from_s": 0, "to_s": 4, "question": "Is a door open?"})
     (r,) = serve(server, ("legacy", f))
     assert r.is_error is True
-    assert text(r) == ("error: the zoom budget is used up (50 of 50 calls); start a new session to reset it, "
+    assert text(r) == ("error: the look budget is used up (50 of 50 calls); start a new session to reset it, "
                        "or answer from what you have")
 
 

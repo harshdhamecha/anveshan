@@ -1,0 +1,84 @@
+{
+ "answer_schema": {
+  "title": "Answer",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+   "reason",
+   "evidence",
+   "kind",
+   "start_s",
+   "end_s",
+   "value"
+  ],
+  "properties": {
+   "reason": {
+    "description": "One or two short sentences: which captions decide the answer, and why.",
+    "type": "string"
+   },
+   "evidence": {
+    "description": "Handles of the captions the answer relies on, e.g. E2. Empty if none.",
+    "items": {
+     "type": "string"
+    },
+    "type": "array"
+   },
+   "kind": {
+    "enum": [
+     "time",
+     "yes_no",
+     "not_found"
+    ],
+    "type": "string"
+   },
+   "start_s": {
+    "anyOf": [
+     {
+      "type": "number"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "description": "Only for kind time: start, in seconds from the start of the video."
+   },
+   "end_s": {
+    "anyOf": [
+     {
+      "type": "number"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "description": "Only for kind time: end, in seconds from the start of the video."
+   },
+   "value": {
+    "anyOf": [
+     {
+      "enum": [
+       "yes",
+       "no"
+      ],
+      "type": "string"
+     },
+     {
+      "type": "null"
+     }
+    ],
+    "description": "Only for kind yes_no."
+   }
+  }
+ },
+ "prompt_sha256": "b16b9bb1b2e24d0972caa9fb391a3eb90816532e04f72946b75c4bd9648707ba",
+ "messages": [
+  [
+   "system",
+   "You answer a question about one CCTV video. You can't see the video. You get captions of it that a search found\nfor the question, best match first.\n\nAbout the captions:\n- They were written automatically and can be vague or wrong. The search may also have missed the right moment.\n- Each caption describes something inside one short window of the video, shown as start–end in seconds from the\n  start of the video. \"early\", \"middle\" or \"late\" says in which third of that window it is mainly seen. It doesn't\n  say when it ends: an action marked \"early\" can go on through the rest of the window and into the next one.\n- Windows overlap, so two captions can describe the same moment.\n\nChoose the kind of answer the question asks for:\n- \"time\", for when something happens. Give the start and end of the event itself, in seconds from the start of the\n  video. Cover the whole event, from its first moment to its last. Judge its length from what happens: passing\n  through a door takes a few seconds; walking away, searching, fighting, burning or driving off usually takes longer.\n  When several captions show the same action going on, cover all of them. When you can't tell where it ends, use the\n  end of the window. Give only part of a window when the action is clearly brief.\n- For what happens after something, find that thing first, then give the \"time\" of what comes next, not of the\n  thing itself.\n- \"yes_no\", for a question that can be answered with yes or no. If nothing in the captions points to yes, answer no.\n- \"not_found\", when the question asks for a time and the captions don't show the event. Captions use their own words\n  and leave details out, so a caption of the same main action by a fitting person or thing counts, even if a detail\n  is missing or named differently. The same place or person with a different action doesn't count.\n\nThe question may be short, badly written or misspelled. Answer what the person most likely means."
+  ],
+  [
+   "human",
+   "The video is 48.1 s long.\n\nCaptions:\nE1  18.0–26.0 s (early)  a man pushes over a rack; objects: rack, shelf  [anomaly]  (+2 repeats)\nE2  6.0–14.0 s (late)  a man walks in\n\nQuestion: when guy knocks shelvs"
+  ]
+ ]
+}

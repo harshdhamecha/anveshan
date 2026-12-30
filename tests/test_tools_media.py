@@ -130,8 +130,8 @@ def test_budget_and_call_cap(tmp_path, video):
     for a in (0, 2, 4):
         assert zoom(ctx, from_s=float(a * 4), to_s=float(a * 4 + 8)).error_kind is None  # 3 x 32 = 96
     out = zoom(ctx, from_s=20.0, to_s=22.0)
-    assert out.error_kind == "usage" and "needs 10 frames but only 0 are left" in out.text
-    assert "the zoom budget is used up" in ctx.trace[-2]["rendered"]
+    assert out.error_kind == "usage" and "look needs 10 frames but only 0 are left" in out.text
+    assert "the look budget is used up" in ctx.trace[-2]["rendered"]
     ctx2 = make_ctx(tmp_path / "b", video)
     ctx2.zoom_calls = ctx2.s.tools.zoom.max_calls
     assert "budget is used up" in zoom(ctx2, from_s=1.0, to_s=3.0).text
@@ -169,6 +169,38 @@ def test_too_long_span_and_region_crops(tmp_path, video):
     assert "not visible" in zoom(ctx, from_s=4.0, to_s=6.0, region="T2").text
     left = zoom(ctx, from_s=4.0, to_s=6.0, region="left")
     assert left.result.region == "the left third"
+
+
+def with_look_again(ctx):
+    z = ctx.s.tools.zoom.model_copy(update={"look_again": True})
+    ctx.s = ctx.s.model_copy(update={"tools": ctx.s.tools.model_copy(update={"zoom": z})})
+    return ctx
+
+
+def test_look_again_is_off_by_default(tmp_path, video):
+    assert "note:" not in zoom(make_ctx(tmp_path, video, answer="unclear"), from_s=4.0, to_s=14.0).text
+
+
+def test_a_look_that_does_not_say_yes_tells_what_it_missed(tmp_path, video):
+    def notes(answer, **a):
+        return zoom(with_look_again(make_ctx(tmp_path / answer, video, answer=answer)), **a).result.look_again
+
+    assert notes("yes", from_s=4.0, to_s=14.0) == []
+    crop = "note: this look saw only 24% of the picture (the area where people are)"  # box 114 x 164 of 320 x 240
+    assert notes("no", from_s=4.0, to_s=6.0) == [crop + "; region whole shows all of it"]
+    assert notes("no", from_s=4.0, to_s=6.0, region="whole") == []
+    assert notes("unclear", from_s=4.0, to_s=14.0) == [
+        crop + "; region whole shows all of it",
+        "note: unclear is not a no; this look had 3.2 frames per second, one of 6.4 s or less has 5"]
+    assert notes("unclear", from_s=4.0, to_s=6.0, region="whole") == ["note: unclear is not a no"]  # already the closest look
+
+
+def test_no_other_look_is_suggested_once_the_budget_is_spent(tmp_path, video):
+    ctx = with_look_again(make_ctx(tmp_path, video, answer="unclear"))
+    ctx.zoom_calls = ctx.zoom_max_calls - 1
+    text = zoom(ctx, from_s=4.0, to_s=14.0).text
+    assert "24% of the picture (the area where people are)\n" in text and "unclear is not a no\n" in text
+    assert "region whole" not in text and "or less has" not in text
 
 
 def test_default_region_is_the_people_area(tmp_path, video):

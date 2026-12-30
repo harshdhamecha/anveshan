@@ -9,7 +9,7 @@ THRESHOLDS = [0.3, 0.5, 0.7]
 
 
 def question(type_, answer, id_="q", event=None, wording=None):
-    level = {"anything": 0, "was_there": 0, "find": 1, "next": 2, "order": 2, "never": 3}[type_]
+    level = {"anything": 0, "was_there": 0, "find": 1, "next": 2, "order": 2, "never": 3, "detail": 1}[type_]
     q = {"id": id_, "video": "v", "level": level, "type": type_, "answer": answer}
     return q | ({"event_id": event} if event else {}) | ({"wording": wording} if wording else {})
 
@@ -168,3 +168,9 @@ def test_a_question_scored_twice_is_an_error():
 
 def test_no_rows():
     assert M.summarise([], THRESHOLDS) == []
+
+
+def test_detail_questions_are_scored_as_yes_or_no():
+    qs = [(yes_no_q("yes", "detail", id_="a"), says("yes")), (yes_no_q("no", "detail", id_="b"), says("yes"))]
+    r = summary(qs)["1", "detail", "all"]
+    assert (r["yes_accuracy"], r["no_accuracy"]) == (1, 0)

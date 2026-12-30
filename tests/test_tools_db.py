@@ -38,11 +38,12 @@ WINDOWS = [
 ]
 
 
-def caption_set() -> CaptionSet:
+def caption_set(video_a: str = "vidA") -> CaptionSet:
     grid = caption_grid(S_)
-    videos = [{"video_id": v, "split": "dev", "category": "Test", "duration_s": 60.0} for v in ("vidA", "vidB")]
+    videos = [{"video_id": v, "split": "dev", "category": "Test", "duration_s": 60.0} for v in (video_a, "vidB")]
     wins, evs = [], []
     for vid, w, kept, status, events in WINDOWS:
+        vid = video_a if vid == "vidA" else vid
         st, en = 6.0 * w, 6.0 * w + 8
         wins.append({"caption_tag": TAG, "grid": grid, "video_id": vid, "window_idx": w, "start_s": st, "end_s": en,
                      "status": status, "scene": "a shop", "gate_kept": kept, "gate_name": "test"})
@@ -55,16 +56,21 @@ def caption_set() -> CaptionSet:
     return CaptionSet(TAG, grid, "dev", videos, [], wins, evs, "test")
 
 
-@pytest.fixture
-def conn():
+def fill(cs: CaptionSet):
+    """The test database, holding only this caption set."""
     try:
         c = db.connect(S_, test=True)
     except db.DatabaseUnavailable as e:
         pytest.skip(f"Postgres not running ({e}); start it with `docker compose up -d`")
     c.execute("TRUNCATE videos, embedding_models, embedding_cache, event_groups, event_embeddings CASCADE")
-    cs = caption_set()
     vecs = {"fake-a": EMB["fake-a"].embed_documents([e["text"] for e in cs.events])}
     write(c, S_, cs, vecs, {"fake-a": compute_groups(cs, "fake-a", vecs["fake-a"], 0.9)})
+    return c
+
+
+@pytest.fixture
+def conn():
+    c = fill(caption_set())
     yield c
     c.close()
 
