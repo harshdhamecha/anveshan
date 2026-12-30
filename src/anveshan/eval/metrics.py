@@ -15,7 +15,7 @@ from dataclasses import dataclass
 Span = tuple[float, float]
 
 TIME_TYPES = ("find", "next")
-YES_NO_TYPES = ("anything", "was_there", "order")
+YES_NO_TYPES = ("anything", "was_there", "order", "detail")
 NEVER_TYPES = ("never",)
 ANSWER_KINDS = ("time", "yes_no", "not_found")
 INVALID = "invalid"  # answer_kind of a missing answer

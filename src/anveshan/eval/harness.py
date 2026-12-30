@@ -1,12 +1,18 @@
 """Stage 7a: run a system on the question set, score it, and keep everything needed to see why.
 
     uv run python -m anveshan.eval.harness --system rag --vision gemini [--limit 20 | --videos A B] [--yes]
+    uv run python -m anveshan.eval.harness --system agent --tools captions --questions-from eval/agent_dev40_v1.json --limit 20 …
 
 Needs Postgres and the reranker (serving/serve.sh reranker). Writes runs/answers/<system>/<planner>/<caption
 tag>/<split>/<timestamp>_<git>/: manifest.json, answers.jsonl, traces.jsonl (every question in full),
 failures.jsonl, scores.parquet, summary.md. LangSmith gets a copy of the traces as far as its free plan goes.
 
-A question that failed because a server was down is in failures.jsonl and is not scored.
+A question that failed because a server was down is in failures.jsonl and is not scored. A run that is missing
+questions (a server failed, it was interrupted, or it reached eval.harness.max_run_usd) is continued with
+
+    uv run python -m anveshan.eval.harness --resume <run folder>
+
+in the same folder and with the same settings; it is refused if the config, a prompt or the questions changed.
 """
 
 from __future__ import annotations
@@ -25,9 +31,12 @@ from pathlib import Path
 
 import polars as pl
 
+from anveshan.agent.all_captions import AllCaptions
+from anveshan.agent.loop import Agent
 from anveshan.agent.rag import Outcome, Rag
 from anveshan.config import Settings, load_settings
 from anveshan.eval import metrics as M
+from anveshan.eval.agent_report import report_md
 from anveshan.eval.langsmith_traces import (
     LangSmithTraces,
     LangSmithUnavailable,
@@ -36,6 +45,7 @@ from anveshan.eval.langsmith_traces import (
 )
 from anveshan.ingest.runlog import (
     git_info,
+    log_to,
     package_versions,
     run_folder,
     start_run,
@@ -49,7 +59,9 @@ log = logging.getLogger("anveshan.eval.harness")
 # A system gets the question's text and a context fixed to its video. It never gets the question's id, level, type,
 # wording or answer.
 System = Callable[[str, ToolContext], Awaitable[Outcome]]
-SYSTEMS = ("rag",)
+SYSTEMS = ("rag", "all_captions", "agent")
+SEARCHING = ("rag", "agent")  # these need the reranker
+RUN_ONLY = {"concurrency", "usd_per_question", "cost_confirm_usd", "max_run_usd"}  # harness settings no answer depends on
 
 
 def load_questions(s: Settings, split: str) -> tuple[Path, list[dict]]:
@@ -61,6 +73,20 @@ def load_questions(s: Settings, split: str) -> tuple[Path, list[dict]]:
 
 def group_videos(s: Settings, group: str) -> list[str]:
     return [v["video_id"] for v in json.loads(s.eval.harness.groups.read_text())[group]]
+
+
+def from_file(questions: list[dict], path: Path) -> list[dict]:
+    """The questions a file lists under `ids`, in its order, or its own `questions` (the detail set)."""
+    doc = json.loads(path.read_text())
+    if "questions" in doc:
+        if any(q["split"] != "dev" for q in doc["questions"]):
+            raise SystemExit("the harness only runs on dev; the test split is run once, in Stage 8")
+        return doc["questions"]
+    by_id = {q["id"]: q for q in questions}
+    ids = doc["ids"]
+    if missing := [i for i in ids if i not in by_id]:
+        raise SystemExit(f"{path} lists {len(missing)} questions that don't exist, e.g. {missing[0]}")
+    return [by_id[i] for i in ids]
 
 
 def select(questions: list[dict], *, limit: int | None = None, videos: list[str] | None = None) -> list[dict]:
@@ -130,16 +156,21 @@ def check_reranker(s: Settings) -> None:
 
 
 async def run_questions(questions: list[dict], system: System, workers, traces: LangSmithTraces, run_dir: Path,
-                        main_iou: float) -> tuple[list[M.Score], list[dict]]:
-    """Scores and infrastructure failures. Each question is written to disk as soon as it is done."""
-    scores, failures = [], []
+                        main_iou: float, max_usd: float = float("inf")) -> tuple[list[M.Score], list[dict]]:
+    """Scores and infrastructure failures. Each question is written to disk as soon as it is done. Once `max_usd` is
+    spent no new question starts; the ones left out are in neither list."""
+    scores, failures, spent = [], [], 0.0
 
     def append(name: str, row: dict) -> None:
         with (run_dir / name).open("a") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
     async def one(q: dict) -> None:
+        nonlocal spent
         res = await workers.free.get()
+        if spent >= max_usd:
+            workers.free.put_nowait(res)
+            return
         at = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
         ls_id = None
         try:
@@ -148,6 +179,7 @@ async def run_questions(questions: list[dict], system: System, workers, traces: 
                 answer = out.answer.model_dump() if out.answer else None
                 run.end(outputs={"answer": answer})
         except InfraError as e:
+            spent += getattr(e, "cost_usd", 0.0)
             failures.append({"id": q["id"], "at": at, "error": str(e)})
             append("failures.jsonl", failures[-1])
             log.warning("%s failed: %s", q["id"], str(e)[:200])
@@ -157,12 +189,14 @@ async def run_questions(questions: list[dict], system: System, workers, traces: 
         sc = M.score(q, answer, main_iou)
         scores.append(sc)
         tr = out.trace
+        spent += tr["cost_usd"]
+        # the trace first: a question counts as answered, for --resume, once it is in answers.jsonl
+        append("traces.jsonl", {"id": q["id"], "at": at, "expected": q["answer"], "langsmith_run_id": ls_id, **tr})
         append("answers.jsonl", {"id": q["id"], "at": at, "answer": answer, "correct": sc.correct, "iou": sc.iou,
                                  "hits": [{k: h[k] for k in ("event_key", "handle", "start_s", "end_s")}
                                           for h in tr.get("hits", [])],
                                  **{k: tr.get(k) for k in ("tokens_in", "tokens_out", "tokens_thinking", "cost_usd", "latency_s", "retries")},
                                  "langsmith_run_id": ls_id})
-        append("traces.jsonl", {"id": q["id"], "at": at, "expected": q["answer"], "langsmith_run_id": ls_id, **tr})
         if len(scores) % 50 == 0:
             log.info("%d / %d questions", len(scores), len(questions))
 
@@ -207,9 +241,12 @@ def summary_md(title: str, rows: list[dict], n_asked: int, failures: list[dict],
                thresholds: list[float], langsmith: dict) -> str:
     n = len(answers)
     out = [f"# {title}", ""]
-    if failures:
-        out += [(f"**INCOMPLETE: {len(failures)} of {n_asked} questions are missing** (a server failed; see "
-                "failures.jsonl). The scores cover the rest."), ""]
+    if missing := n_asked - n:
+        why = [f"{len(failures)} failed because a server was down, see failures.jsonl"] if failures else []
+        if missing > len(failures):
+            why.append(f"{missing - len(failures)} were not started: the run stopped at eval.harness.max_run_usd")
+        out += [(f"**INCOMPLETE: {missing} of {n_asked} questions are missing** ({'; '.join(why)}). The scores cover "
+                "the rest. Continue with --resume."), ""]
     cols = [f"recall@{x:g}" for x in thresholds]
     out += [(f"| Level | Type | Wording | Questions | Events | {' | '.join(f'IoU ≥ {x:g}' for x in thresholds)} | Mean IoU | "
             "Yes acc. | No acc. | Yes/no avg. | Not found | Refusals | Invalid |"), "|" + "---|" * (12 + len(cols))]
@@ -247,12 +284,89 @@ def saved_hits(run: Path, questions: list[dict], *, tag: str, k: int) -> dict[tu
     return {(q["video"], q["question"]): traces[q["id"]] for q in questions}
 
 
-async def main_async(args) -> int:
-    from anveshan.agent.models import check_planner, make_planner
+# ---------------------------------------------------------------- systems, and what a run depends on
 
+
+def make_system(s: Settings, name: str, planner: str, hits: dict | None, tools: str | None = None) -> Rag | Agent:
+    from anveshan.agent.models import make_planner
+
+    if name == "agent":
+        return Agent(s, planner, make_planner(s, planner, max_tokens=s.agent.max_tokens), tools)
+    if name == "all_captions":
+        return AllCaptions(s, planner, make_planner(s, planner, max_tokens=s.all_captions.max_tokens))
+    return Rag(s, planner, make_planner(s, planner, max_tokens=s.rag.max_tokens), saved_hits=hits)
+
+
+def depends_on(s: Settings, name: str, planner: str, system: Rag | Agent, q_path: Path) -> dict:
+    """Everything that can change an answer. Two parts of one run must agree on all of it (--resume)."""
+    config = {"harness": s.eval.harness.model_dump(mode="json"), "planner": s.models.planner[planner].model_dump()}
+    if name == "all_captions":
+        config |= {"all_captions": s.all_captions.model_dump(), "window_set": s.tools.window_set}
+    elif name == "agent":
+        config |= {"agent": s.agent.model_dump(exclude={"tool_sets"}), "tool_set": list(system.tools),
+                   "tools": s.tools.model_dump(mode="json", exclude={"eval"}), "rerank": s.index.rerank.model_dump(),
+                   "sent_with_every_step": system.sent_with_every_step()}
+    else:
+        config |= {"rag": s.rag.model_dump(), "search": s.tools.search.model_dump(), "rerank": s.index.rerank.model_dump()}
+    p = system.prompt
+    return {"config": config, "prompt": {"name": p.name, "version": p.version, "sha256": p.sha256},
+            "questions_sha256": hashlib.sha256(q_path.read_bytes()).hexdigest()}
+
+
+def changed_since(man: dict, now: dict) -> list[str]:
+    """What is different from the run's manifest, by name."""
+    def comparable(x: dict) -> dict:
+        cfg = {**x["config"], "harness": {k: v for k, v in x["config"]["harness"].items() if k not in RUN_ONLY}}
+        return json.loads(json.dumps({**{f"config.{k}": v for k, v in cfg.items()}, "prompt": x["prompt"],
+                                      "questions": x["questions_sha256"]}, default=str))
+
+    a, b = comparable(man), comparable(now)
+    return sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    """The rows of a run's file. A last line cut off by a crash is removed from the file."""
+    if not path.exists():
+        return []
+    lines = path.read_text().splitlines()
+    try:
+        return [json.loads(x) for x in lines]
+    except json.JSONDecodeError:
+        rows = [json.loads(x) for x in lines[:-1]]  # broken anywhere else is a real problem: raise
+        path.write_text("".join(x + "\n" for x in lines[:-1]))
+        return rows
+
+
+def resumed_args(args) -> tuple[argparse.Namespace, dict]:
+    """The options the run was started with, and its manifest."""
+    path = args.resume / "manifest.json"
+    if not path.exists():
+        raise SystemExit(f"no run at {args.resume}")
+    man = json.loads(path.read_text())
+    if "args" not in man:
+        raise SystemExit(f"{args.resume} was made before --resume existed and can't be continued")
+    old = {**vars(args), **man["args"]}
+    for k in ("captions_from", "questions_from"):
+        old[k] = Path(old[k]) if old.get(k) else None
+    return argparse.Namespace(**{**old, "resume": args.resume, "yes": args.yes, "no_langsmith": args.no_langsmith}), man
+
+
+async def main_async(args) -> int:
+    from anveshan.agent.models import check_planner
+
+    man = None
+    if args.resume:
+        args, man = resumed_args(args)
     s = load_settings()
+    if args.system == "agent" and args.tools is None:
+        args.tools = s.agent.main_tool_set
     changed = {k: v for k, v in {"prompt_version": args.prompt_version, "k": args.k,
                                     "caption_order": args.caption_order}.items() if v is not None}
+    if changed and args.system != "rag":
+        raise SystemExit("--prompt-version, --k and --caption-order are for --system rag")
+    name = f"agent-{args.tools}" if args.system == "agent" else args.system
+    if args.system == "agent" and args.tools not in s.agent.tool_sets:
+        raise SystemExit(f"--tools must be one of agent.tool_sets: {', '.join(s.agent.tool_sets)}")
     s = s.model_copy(update={"rag": s.rag.model_copy(update=changed)})
     if args.thinking_level:
         s = with_thinking(s, args.planner, args.thinking_level)
@@ -260,74 +374,102 @@ async def main_async(args) -> int:
     thinking = p.thinking_level or (f"effort {p.effort}" if p.provider == "claude_code" else "none" if p.thinking_budget is None else f"budget {p.thinking_budget}")
     if s.rag.k > s.tools.search.max_k:
         raise SystemExit(f"--k {s.rag.k} is above tools.search.max_k ({s.tools.search.max_k})")
+    if args.captions_from and args.system != "rag":
+        raise SystemExit("--captions-from reuses RAG's search results; it is for --system rag")
     h = s.eval.harness
     q_path, questions = load_questions(s, args.split)
-    questions = select(questions, limit=args.limit,
-                       videos=group_videos(s, args.group) if args.group else args.videos)
-    est = 0 if p.provider != "gemini" else len(questions) * h.usd_per_question[args.system]
-    print(f"{len(questions)} questions, estimated ${est:.2f}")
+    if args.questions_from:
+        questions = from_file(questions, args.questions_from)[args.skip:][:args.limit]
+        if "questions" in json.loads(args.questions_from.read_text()):
+            q_path = args.questions_from  # its own questions: the manifest names and hashes this file
+    else:
+        questions = select(questions, limit=args.limit, videos=group_videos(s, args.group) if args.group else args.videos)
+    tag = getattr(s.captioning, args.vision).tag
+    hits = saved_hits(args.captions_from, questions, tag=tag, k=s.rag.k) if args.captions_from else None
+    system = make_system(s, args.system, args.planner, hits, args.tools)
+    depends = depends_on(s, args.system, args.planner, system, q_path)
+    todo = questions
+    if man:
+        if diff := changed_since(man, depends):
+            raise SystemExit(f"can't resume {args.resume}: changed since it started: {', '.join(diff)}")
+        done = {a["id"] for a in read_jsonl(args.resume / "answers.jsonl")}
+        todo = [q for q in questions if q["id"] not in done]
+    est = 0 if p.provider != "gemini" else len(todo) * h.usd_per_question[name]
+    print(f"{len(todo)} questions{f' left of {len(questions)}' if man else ''}, estimated ${est:.2f}")
     if est > h.cost_confirm_usd and not args.yes:
         print(f"above ${h.cost_confirm_usd:g}: run again with --yes to go ahead")
         return 2
+    if not todo:
+        print("nothing to do")
+        return 0
 
-    tag = getattr(s.captioning, args.vision).tag
-    hits = saved_hits(args.captions_from, questions, tag=tag, k=s.rag.k) if args.captions_from else None
-    if hits is None:
+    if args.system in SEARCHING and hits is None:
         check_reranker(s)
     model_info = await check_planner(s, args.planner)
-    workers = Workers(s, args.vision, args.split, min(h.concurrency, len(questions)))  # fails here if Postgres is down
-    folder = run_folder("answers", args.system, args.planner, tag, args.split)
-    meta = {"system": args.system, "planner": args.planner, "captions": tag, "split": args.split,
-            "prompt_version": s.rag.prompt_version, "k": s.rag.k,
-            "caption_order": s.rag.caption_order, "thinking": thinking, "group": args.group or "any"}
+    workers = Workers(s, args.vision, args.split, min(h.concurrency, len(todo)))  # fails here if Postgres is down
+    meta = {"system": name, "planner": args.planner, "captions": tag, "split": args.split,
+            "prompt_version": system.prompt.version, "thinking": thinking, "group": args.group or "any"}
+    if args.system == "rag":
+        meta |= {"k": s.rag.k, "caption_order": s.rag.caption_order}
     traces = LangSmithTraces(s, None, meta, set())
     if not args.no_langsmith:
         # the connection check is a trace too
         room = s.langsmith.monthly_traces - sent_this_month(s.paths.runs / "answers") - 1
-        traced = pick_traced([q["id"] for q in questions], room)
+        traced = pick_traced([q["id"] for q in todo], room)
         try:
             traces = LangSmithTraces.connect(s, meta, traced)
         except LangSmithUnavailable as e:
             raise SystemExit(f"{e}\nFix the key, or run with --no-langsmith (every trace is on disk anyway)") from None
-        print(f"LangSmith: {len(traced)} of {len(questions)} traces will be sent ({max(room, 0)} left this month)")
+        print(f"LangSmith: {len(traced)} of {len(todo)} traces will be sent ({max(room, 0)} left this month)")
 
-    run_dir = start_run(s.paths.runs, folder, "harness")
+    if man:
+        run_dir = args.resume
+        log_to(run_dir, "harness")
+        man.setdefault("resumed", []).append({"at": datetime.datetime.now().isoformat(timespec="seconds"),
+                                              "command": sys.argv, "git": git_info(), "questions_left": len(todo)})
+    else:
+        run_dir = start_run(s.paths.runs, run_folder("answers", name, args.planner, tag, args.split), "harness")
+        man = {**meta, "captions_from": str(args.captions_from) if args.captions_from else None, "command": sys.argv,
+               "args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()
+                        if k not in ("resume", "yes", "no_langsmith")},
+               "git": git_info(), "questions": {"file": q_path.name, "n": len(questions)}, "model": model_info, **depends,
+               "langsmith_project": None if args.no_langsmith else s.langsmith.project,
+               "packages": package_versions(("langchain", "langchain-core", "langchain-google-genai", "langgraph", "langsmith"))}
     for noisy in ("httpx", "httpx2", "google_genai", "google_genai.models"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     traces.metadata["run"] = run_dir.name
-    rag = Rag(s, args.planner, make_planner(s, args.planner, max_tokens=s.rag.max_tokens), saved_hits=hits)
-    write_json_atomic({
-        **meta, "captions_from": str(args.captions_from) if args.captions_from else None, "command": sys.argv, "git": git_info(), "questions": {"file": q_path.name, "n": len(questions)},
-        "model": model_info, "prompt": {"name": "rag", "version": rag.prompt.version, "sha256": rag.prompt.sha256},
-        "config": {"rag": s.rag.model_dump(), "harness": h.model_dump(mode="json"), "search": s.tools.search.model_dump(),
-                   "rerank": s.index.rerank.model_dump(), "planner": s.models.planner[args.planner].model_dump()},
-        "langsmith_project": None if args.no_langsmith else s.langsmith.project,
-        "packages": package_versions(("langchain", "langchain-core", "langchain-google-genai", "langgraph", "langsmith")),
-    }, run_dir / "manifest.json")
+    write_json_atomic(man, run_dir / "manifest.json")
 
     try:
-        scores, failures = await run_questions(questions, rag, workers, traces, run_dir, h.main_iou)
+        _, failures = await run_questions(todo, system, workers, traces, run_dir, h.main_iou, h.max_run_usd)
     finally:
         workers.close()
         ls = traces.finish()
-    f = run_dir / "answers.jsonl"
-    answers = [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+    answers = read_jsonl(run_dir / "answers.jsonl")  # of every part of the run
+    by_id = {a["id"]: a["answer"] for a in answers}
+    scores = [M.score(q, by_id[q["id"]], h.main_iou) for q in questions if q["id"] in by_id]
     if scores:
         pl.DataFrame([asdict(x) for x in scores], infer_schema_length=None).write_parquet(run_dir / "scores.parquet")
-    md = summary_md(f"{args.system}, {args.planner} planner, {tag} captions, {args.split} ({args.group or 'any'} videos), "
-                    f"prompt v{s.rag.prompt_version}, top {s.rag.k}, {s.rag.caption_order} order, "
-                    f"thinking {thinking}",
-                    M.summarise(scores, h.iou_thresholds), len(questions), failures, answers, h.iou_thresholds, ls)
-    md += "\n".join(checks_md(questions, answers, h.main_iou)) + "\n"
+    title = (f"{name}, {args.planner} planner, {tag} captions, {args.split} ({args.questions_from.name if args.questions_from else (args.group or 'any') + ' videos'}), "
+             f"prompt v{system.prompt.version}, "
+             + (f"top {s.rag.k}, {s.rag.caption_order} order, " if args.system == "rag" else "") + f"thinking {thinking}")
+    md = summary_md(title, M.summarise(scores, h.iou_thresholds), len(questions), failures, answers, h.iou_thresholds, ls)
+    if args.system == "agent":
+        traces_by_id = {t["id"]: t for t in read_jsonl(run_dir / "traces.jsonl")}  # a crash can leave a question twice
+        md += report_md(questions, [traces_by_id[a["id"]] for a in answers], h.main_iou)
+    else:
+        md += "\n".join(checks_md(questions, answers, h.main_iou)) + "\n"
     (run_dir / "summary.md").write_text(md)
     print(md + f"\n{run_dir}")
-    return 1 if failures else 0
+    return 1 if len(answers) < len(questions) else 0
 
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m anveshan.eval.harness")
-    p.add_argument("--system", choices=SYSTEMS, required=True)
-    p.add_argument("--vision", choices=("gemini", "qwen"), required=True, help="whose captions are searched")
+    p.add_argument("--resume", type=Path, metavar="RUN", help="answer the questions this run is missing, in its folder")
+    p.add_argument("--system", choices=SYSTEMS)
+    p.add_argument("--tools", help="for --system agent: a tool set of agent.tool_sets (default: agent.main_tool_set)")
+    p.add_argument("--vision", choices=("gemini", "qwen"), help="whose captions are searched")
     p.add_argument("--planner", default="gemini", help="a name in models.planner")
     p.add_argument("--split", default="dev")
     p.add_argument("--caption-order", choices=("match", "time"), help="instead of rag.caption_order")
@@ -336,12 +478,24 @@ def main(argv=None) -> int:
     p.add_argument("--thinking-level", choices=("low", "medium", "high"), help="instead of the planner's own setting")
     p.add_argument("--prompt-version", type=int, help="another docs/prompts/rag_v<N>.md than the configured one")
     p.add_argument("--limit", type=int, help="this many questions, spread over every type and wording")
+    p.add_argument("--skip", type=int, default=0, help="with --questions-from: leave out the file's first ones")
     pick = p.add_mutually_exclusive_group()
+    pick.add_argument("--questions-from", type=Path, metavar="FILE", help="the questions this file lists; --limit takes its first ones")
     pick.add_argument("--videos", nargs="+")
     pick.add_argument("--group", choices=("tuning", "check"), help="tune on one group of dev videos, confirm on the other")
     p.add_argument("--yes", action="store_true", help="run even above the cost limit")
     p.add_argument("--no-langsmith", action="store_true", help="traces on disk only")
     args = p.parse_args(argv)
+    if not args.resume and not (args.system and args.vision):
+        p.error("--system and --vision are required")
+    if args.tools is not None and args.system != "agent":
+        p.error("--tools is for --system agent")
+    if args.resume:
+        allowed = {"resume", "yes", "no_langsmith"}
+        if extra := [k for k, v in vars(args).items() if k not in allowed and v != p.get_default(k)]:
+            p.error(f"--resume uses the run's own options; leave out: {', '.join(extra)}")
+    if args.skip < 0 or (args.skip and not args.questions_from):
+        p.error("--skip needs --questions-from and can't be negative")
     if args.limit is not None and args.limit < 1:
         p.error("--limit must be at least 1")
     return asyncio.run(main_async(args))

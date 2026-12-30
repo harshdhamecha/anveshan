@@ -37,6 +37,8 @@ def measures(main_iou: float) -> dict[str, tuple[callable, callable]]:
         "order, no questions": (lambda r: r.type == "order" and r.expected == "no", lambda r: r.correct),
         "level 0, yes questions": (lambda r: r.level == 0 and r.expected == "yes", lambda r: r.correct),
         "level 0, no questions": (lambda r: r.level == 0 and r.expected == "no", lambda r: r.correct),
+        "detail, yes questions": (lambda r: r.type == "detail" and r.expected == "yes", lambda r: r.correct),
+        "detail, no questions": (lambda r: r.type == "detail" and r.expected == "no", lambda r: r.correct),
         "never, correct not found": (lambda r: r.type == "never", lambda r: r.correct),
         "levels 1-2, wrongful refusals": (lambda r: r.level in (1, 2), lambda r: r.refusal),
     }
