@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from anveshan.caption.schema import PHASES
 from anveshan.tools.context import ToolContext
 from anveshan.tools.errors import ToolUsageError
-from anveshan.tools.render import event_line, plural, span, t
+from anveshan.tools.render import event_line, plural, span, t, video_name
 from anveshan.tools.schemas import TimelineArgs
 
 EPS = 1e-6
@@ -101,10 +101,10 @@ class TimelineResult(BaseModel):
     events: list[TimelineEvent]  # the shown ones
     gaps: list[TimelineGap]  # the shown ones
 
-    def render(self) -> str:
+    def render(self, scoped: bool = False) -> str:
         lines = list(self.notes)
         shown = len(self.events)
-        head = (f"timeline {self.video_id} {span(self.from_s, self.to_s)} (video is {t(self.duration_s)} s long): "
+        head = (f"timeline {video_name(self.video_id, scoped)} {span(self.from_s, self.to_s)} (video is {t(self.duration_s)} s long): "
                 f"{plural(self.n_events_total, 'event')}")
         if shown < self.n_events_total:
             head += f", showing the first {shown}"
@@ -176,6 +176,13 @@ def load_timeline(ctx: ToolContext, video_id: str, duration: float, t0: float, t
     return grid_windows(ctx, video_id, duration), stored, events, {r[1] for r in rows}
 
 
+def timeline_events(ctx: ToolContext, events: list[list]) -> list[TimelineEvent]:
+    """load_timeline's events with their handles."""
+    return [TimelineEvent(handle=ctx.event_handle(r[0]), event_key=r[0], window_idx=r[1], start_s=r[3], end_s=r[4],
+                          phase=r[5], text=r[6], objects=list(r[7]), anomaly=bool(r[8]), n_repeats=n)
+            for r, n in events]
+
+
 async def get_timeline(ctx: ToolContext, a: TimelineArgs) -> TimelineResult:
     v = ctx.video(a.video)
     dur, notes = v.duration_s, []
@@ -196,8 +203,5 @@ async def get_timeline(ctx: ToolContext, a: TimelineArgs) -> TimelineResult:
     gaps = [TimelineGap(start_s=x.start, end_s=x.end, kind=x.kind) for x in stretches if x.kind != "events"]
     if len(events) > cap:  # only the gaps before the first left-out event
         gaps = [g for g in gaps if g.start_s < events[cap][0][3]]
-    ev = [TimelineEvent(handle=ctx.event_handle(r[0]), event_key=r[0], window_idx=r[1], start_s=r[3], end_s=r[4],
-                        phase=r[5], text=r[6], objects=list(r[7]), anomaly=bool(r[8]), n_repeats=n)
-          for r, n in shown]
     return TimelineResult(video_id=v.video_id, duration_s=dur, from_s=t0, to_s=t1, notes=notes,
-                          n_events_total=len(events), events=ev, gaps=gaps)
+                          n_events_total=len(events), events=timeline_events(ctx, shown), gaps=gaps)

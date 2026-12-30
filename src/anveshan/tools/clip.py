@@ -25,7 +25,7 @@ from pydantic import BaseModel
 
 from anveshan.tools.context import ToolContext
 from anveshan.tools.errors import InfraError, ToolUsageError
-from anveshan.tools.render import span, t
+from anveshan.tools.render import span, t, video_name
 from anveshan.tools.schemas import ClipArgs
 
 
@@ -38,8 +38,8 @@ class ClipResult(BaseModel):
     notes: list[str]
     reused: bool
 
-    def render(self) -> str:
-        line = f"clip of {self.video_id} {span(self.start_s, self.end_s)} ({t(self.duration_s)} s) saved: {self.path}"
+    def render(self, scoped: bool = False) -> str:
+        line = f"clip of {video_name(self.video_id, scoped)} {span(self.start_s, self.end_s)} ({t(self.duration_s)} s) saved: {self.path}"
         return "\n".join([*self.notes, line])
 
 

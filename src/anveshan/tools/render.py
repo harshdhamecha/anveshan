@@ -11,6 +11,12 @@ def span(a: float, b: float) -> str:
     return f"{a:.1f}–{b:.1f} s"
 
 
+def video_name(video_id: str, scoped: bool) -> str:
+    """How tool text names a video. When the context is fixed to one video the id is hidden: UCF-Crime ids name
+    the crime (Abuse037_x264), so printing it would give away part of the answer."""
+    return "this video" if scoped else video_id
+
+
 def plural(n: int, word: str, many: str | None = None) -> str:
     return f"{n} {word if n == 1 else (many or word + 's')}"
 

@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from anveshan.index import search as S
 from anveshan.tools.context import ToolContext
 from anveshan.tools.errors import ToolUsageError
-from anveshan.tools.render import event_line, plural, t
+from anveshan.tools.render import event_line, plural, t, video_name
 from anveshan.tools.schemas import SearchArgs
 
 FAR = 1e9  # an open end of the time filter
@@ -49,8 +49,8 @@ class SearchResult(BaseModel):
     show_score: bool
     hits: list[SearchHitOut]
 
-    def render(self) -> str:
-        where = self.video_id or "all videos"
+    def render(self, scoped: bool = False) -> str:
+        where = video_name(self.video_id, scoped) if self.video_id else "all videos"
         filt = []
         if self.after is not None:
             filt.append(f"window ends after {t(self.after)} s")

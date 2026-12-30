@@ -4,6 +4,7 @@ sections; a file is never edited in place, a change is a new version).
 - tools_v<N>.md: one `## <tool>` section per tool; the text before its first `### ` is the tool description,
   each `### <argument>` is that argument's description. `## _shared` holds argument descriptions used by
   every tool that doesn't give its own (e.g. `video`).
+  `[[<tool>:text]]` keeps its text only when that tool is offered too (only_for).
 - zoom_v<N>.md, zoom_eval_captions_v<N>.md: `## system` and `## user`.
 """
 
@@ -35,6 +36,11 @@ class ToolPrompts:
         return d
 
 
+def only_for(text: str, offered: set[str] | None) -> str:
+    """Resolve `[[<tool>:text]]`: the text stays if the tool is offered (None = every tool)."""
+    return re.sub(r"\[\[(\w+):(.*?)\]\]", lambda m: m[2] if offered is None or m[1] in offered else "", text, flags=re.DOTALL)
+
+
 def prompt_values(s) -> dict[str, str]:
     """Config numbers the tool descriptions quote, so the prompt text always matches the settings."""
     g, z, tl = s.captioning.grid, s.tools.zoom, s.tools
@@ -43,16 +49,18 @@ def prompt_values(s) -> dict[str, str]:
         "search_k": tl.search.k, "search_max_k": tl.search.max_k, "timeline_max_events": tl.timeline.max_events,
         "zoom_max_frames": z.max_frames, "zoom_max_fps": float(z.max_fps), "zoom_min_span_s": z.min_span_s,
         "zoom_max_span_s": z.max_span_s, "track_step_s": 1 / s.perception.sample_fps,
-        "clip_pad_s": tl.clip.pad_s,
+        "bounds_max_frames": tl.boundaries.max_frames, "bounds_min_span_s": tl.boundaries.min_span_s,
+        "bounds_max_span_s": tl.boundaries.max_span_s, "clip_pad_s": tl.clip.pad_s,
         "zoom_default_region": ("the area where the tracked people are in the span (the whole frame if no one is "
                                 "tracked)" if z.default_region == "people" else "the whole frame")}.items()}
 
 
-def load_tool_prompts(version: int, values: dict[str, str] | None = None) -> ToolPrompts:
-    """`values` fills the {placeholders} (prompt_values(settings)); the sha256 is of the file as stored."""
+def load_tool_prompts(version: int, values: dict[str, str] | None = None, offered: set[str] | None = None) -> ToolPrompts:
+    """`values` fills the {placeholders} (prompt_values(settings)); `offered`: the tools the planner has (only_for).
+    The sha256 is of the file as stored."""
     path = PROMPT_DIR / f"tools_v{version}.md"
     raw = path.read_text()
-    text = raw.format(**values) if values is not None else raw
+    text = only_for(raw.format(**values) if values is not None else raw, offered)
     tools, args = {}, {}
     for name, body in _sections(text, "##").items():
         head = re.split(r"^### ", body, maxsplit=1, flags=re.MULTILINE)[0].strip()

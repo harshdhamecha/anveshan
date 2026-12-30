@@ -1,4 +1,4 @@
-"""The zoom frame budget (Stage 5a): one function decides how many frames a zoom samples, what it is charged
+"""The frame budget shared by zoom_in and find_boundaries (Stage 5a): one function decides how many frames a zoom samples, what it is charged
 and what the "frames left" line says, so the three can never disagree.
 
     frames(span) = min(max_frames, round(span * max_fps))      e.g. 2 s -> 10, 4 s -> 20, 8 s -> 32, 16 s -> 32
@@ -31,11 +31,11 @@ def fits(frames_left: int, calls_left: int, max_frames: int, max_fps: float,
 
 def budget_line(frames_left: int, calls_left: int, max_frames: int, max_fps: float, min_span_s: float,
                 spent_hint: str = "answer from what you have") -> str:
-    """e.g. `frames left: 64 → fits 2 zooms of 16 s, 2 of 8 s, or 3 of 4 s; zoom calls left: 3`."""
+    """e.g. `frames left: 64 → fits 2 looks of 16 s, 2 of 8 s, or 3 of 4 s; look calls left: 3`."""
     if calls_left <= 0 or frames_left < frames_for(min_span_s, max_frames, max_fps):
-        return (f"frames left: {frames_left}, zoom calls left: {max(calls_left, 0)} → the zoom budget is used up; "
+        return (f"frames left: {frames_left}, look calls left: {max(calls_left, 0)} → the look budget is used up; "
                 f"{spent_hint}")
     f = fits(frames_left, calls_left, max_frames, max_fps)
-    parts = [f"{n} {'zoom' if n == 1 else 'zooms'} of {s:g} s" if i == 0 else f"{n} of {s:g} s"
+    parts = [f"{n} {'look' if n == 1 else 'looks'} of {s:g} s" if i == 0 else f"{n} of {s:g} s"
              for i, (s, n) in enumerate(f)]
-    return f"frames left: {frames_left} → fits {', '.join(parts[:-1])}, or {parts[-1]}; zoom calls left: {calls_left}"
+    return f"frames left: {frames_left} → fits {', '.join(parts[:-1])}, or {parts[-1]}; look calls left: {calls_left}"

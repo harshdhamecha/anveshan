@@ -8,7 +8,8 @@ budget counters, the handle tables and the trace.
 
 Handles: the LLM never sees event keys (`gemini-3.8-flash|W8_S6|Abuse037_x264|12|0`, ~25 tokens that
 small models mangle) or track ids. Events are `E1, E2, …` and tracks `T1, T2, …`, numbered per question in
-order of first appearance; the same event always gets the same handle within one question.
+order of first appearance; the same event always gets the same handle within one question. Every look at the footage gets one
+too, so an answer can cite what was seen and not only what was read: `Z1, …` (zoom_in), `B1, …` (find_boundaries).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Any
 
 from anveshan.config import Settings
 from anveshan.tools.errors import ToolUsageError
+from anveshan.tools.render import video_name
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,7 @@ class ToolContext:
     embedder: Any = None
     reranker: Any = None
     surface: str = "agent"
+    tools: tuple[str, ...] | None = None  # only these of the surface's tools; None = all of them
     vision_client: Any = None  # made on first use (Gemini needs an API key, Qwen a server)
     splits: tuple[str, ...] | None = None  # MCP / API: videos of any of these splits; None = `split` only
     frame_budget: int | None = None  # zoom budget of this context; None = tools.zoom (per question, the eval)
@@ -52,6 +55,7 @@ class ToolContext:
     _ev_rev: dict[str, str] = field(default_factory=dict)
     _tr: dict[tuple[str, int], str] = field(default_factory=dict)  # (video, track_id) -> handle
     _tr_rev: dict[str, tuple[str, int]] = field(default_factory=dict)
+    _looks: dict[str, tuple[str, float, float]] = field(default_factory=dict)  # Z / B handle -> (video, start, end)
     _videos: dict[str, VideoInfo] = field(default_factory=dict)
     _paths: dict[str, Path] | None = None
     _frame_size: dict[str, tuple[int, int]] = field(default_factory=dict)
@@ -112,8 +116,15 @@ class ToolContext:
                                  "of its handles")
         return self._tr_rev[h]
 
+    def look_handle(self, kind: str, video_id: str, start: float, end: float) -> str:
+        """A new handle for each look, also for a repeated one: kind Z (zoom_in) or B (find_boundaries)."""
+        h = f"{kind}{sum(x[0] == kind for x in self._looks) + 1}"
+        self._looks[h] = (video_id, start, end)
+        return h
+
     def handles(self) -> dict:
-        return {"events": dict(self._ev_rev), "tracks": {h: list(k) for h, k in self._tr_rev.items()}}
+        return {"events": dict(self._ev_rev), "tracks": {h: list(k) for h, k in self._tr_rev.items()},
+                "looks": {h: list(x) for h, x in self._looks.items()}}
 
     # ------------------------------------------------------------ videos
 
@@ -121,12 +132,15 @@ class ToolContext:
     def allowed_splits(self) -> tuple[str, ...]:
         return self.splits or (self.split,)
 
+    def video_name(self, video_id: str) -> str:
+        return video_name(video_id, self.video_id is not None)
+
     def video(self, requested: str | None) -> VideoInfo:
         """The video a call is about: the scope's when scoped (another one is a usage error), else the
         requested one, which must be a video of this split."""
         if self.video_id is not None:
             if requested not in (None, "", self.video_id):
-                raise ToolUsageError(f"this question is about video {self.video_id}; {requested!r} is out of scope")
+                raise ToolUsageError("this question is about one video and any other is out of scope; leave `video` out")
             vid = self.video_id
         else:
             if not requested:
@@ -137,9 +151,12 @@ class ToolContext:
                                     (vid,)).fetchone()
             if row is None or row[0] not in self.allowed_splits:
                 where = "the indexed videos" if self.splits else f"the {self.split} index"
-                raise ToolUsageError(f"no video {vid!r} in {where}")
+                raise ToolUsageError(f"no video {self._quoted(vid)} in {where}")
             self._videos[vid] = VideoInfo(vid, row[0], row[1], float(row[2]))
         return self._videos[vid]
+
+    def _quoted(self, video_id: str) -> str:
+        return self.video_name(video_id) if self.video_id is not None else repr(video_id)
 
     def video_path(self, video_id: str) -> Path:
         if self._paths is None:
@@ -148,7 +165,7 @@ class ToolContext:
             self._paths = {e.video_id: e.path for sp in self.allowed_splits for e in load_videos(self.s, sp)}
         if video_id not in self._paths:
             where = "the video lists" if self.splits else f"the {self.split} list"
-            raise ToolUsageError(f"no video file for {video_id!r} in {where}")
+            raise ToolUsageError(f"no video file for {self._quoted(video_id)} in {where}")
         return self._paths[video_id]
 
     def perception_dir(self, video_id: str) -> Path:
@@ -170,7 +187,7 @@ class ToolContext:
             self._video_sha[video_id] = file_sha256(self.video_path(video_id))
         return self._video_sha[video_id]
 
-    # ------------------------------------------------------------ zoom budget
+    # ------------------------------------------------------------ look budget (zoom_in and find_boundaries)
 
     @property
     def zoom_frame_budget(self) -> int:
@@ -190,7 +207,7 @@ class ToolContext:
 
     @property
     def budget_spent_hint(self) -> str:
-        """What to do once the zoom budget is spent: a planner answers; over MCP a person can start a new session."""
+        """What to do once the look budget is spent: a planner answers; over MCP a person can start a new session."""
         if self.surface == "mcp":
             return "start a new session to reset it, or answer from what you have"
         return "answer from what you have"

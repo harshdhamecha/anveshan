@@ -26,7 +26,7 @@ from pydantic import BaseModel
 
 from anveshan.tools.context import ToolContext
 from anveshan.tools.errors import ToolUsageError
-from anveshan.tools.render import plural, span, t
+from anveshan.tools.render import plural, span, t, video_name
 from anveshan.tools.schemas import TracksArgs
 from anveshan.tools.zoom import load_detections
 
@@ -150,14 +150,14 @@ class TracksResult(BaseModel):
     n_total: int
     tracks: list[TrackLine]
 
-    def render(self) -> str:
-        lines = list(self.notes)
+    def render(self, scoped: bool = False) -> str:
+        lines, video = list(self.notes), video_name(self.video_id, scoped)
         what = {"person": "person", "vehicle": "vehicle", "all": "person and vehicle"}[self.kind]
         if not self.tracks:
-            lines.append(f"no {what} tracks in {self.video_id} {span(self.from_s, self.to_s)}. Small, dark or "
-                         "partly hidden people can be missed by the detector: zoom_in can still look.")
+            lines.append(f"no {what} tracks in {video} {span(self.from_s, self.to_s)}. Small, dark or "
+                         "partly hidden people can be missed by the detector[[zoom_in:: zoom_in can still look]].")
             return "\n".join(lines)
-        head = f"{what} tracks in {self.video_id} {span(self.from_s, self.to_s)}: {self.n_total}"
+        head = f"{what} tracks in {video} {span(self.from_s, self.to_s)}: {self.n_total}"
         if len(self.tracks) < self.n_total:
             head += f", showing the {len(self.tracks)} longest (narrow the range for the rest)"
         lines.append(head)

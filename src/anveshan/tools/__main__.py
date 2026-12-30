@@ -1,7 +1,7 @@
 """Try the tools by hand, seeing exactly the text a planner would see (Stage 5a, G6).
 
     uv run python -m anveshan.tools try --video Abuse037_x264 --vision gemini [--split dev] [--no-rerank]
-    uv run python -m anveshan.tools schemas [--fmt openai|gemini] [--unscoped] [--surface agent|mcp|api]
+    uv run python -m anveshan.tools schemas [--fmt openai|gemini] [--unscoped] [--surface agent|mcp|api|trial]
 
 In `try`, type one call per line, `tool key=value ...` (quote values with spaces):
 
@@ -25,6 +25,7 @@ import sys
 from anveshan.config import load_settings
 from anveshan.tools.errors import InfraError
 from anveshan.tools.frames import budget_line
+from anveshan.tools.registry import SURFACES
 
 
 def parse_call(line: str) -> tuple[str, dict]:
@@ -90,12 +91,12 @@ def main(argv=None) -> int:
     t.add_argument("--video", required=True)
     t.add_argument("--vision", choices=["gemini", "qwen"], default="gemini")
     t.add_argument("--split", default="dev")
-    t.add_argument("--surface", choices=["agent", "mcp", "api"], default="agent")
+    t.add_argument("--surface", choices=SURFACES, default="agent")
     t.add_argument("--rerank", action=argparse.BooleanOptionalAction, default=None,
                    help="rerank search results (default: index.rerank.enabled); needs the reranker server")
     sc = sub.add_parser("schemas")
     sc.add_argument("--fmt", choices=["openai", "gemini"], default="openai")
-    sc.add_argument("--surface", choices=["agent", "mcp", "api"], default="agent")
+    sc.add_argument("--surface", choices=SURFACES, default="agent")
     sc.add_argument("--unscoped", action="store_true")
     args = ap.parse_args(argv)
     if args.cmd == "schemas":

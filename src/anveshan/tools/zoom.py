@@ -17,6 +17,10 @@ that track's boxes over the span), padded by crop_pad_frac of the frame's longer
 so its longer side is crop_long_side px. Without a region the whole frame is resized by the vision model's
 upscale (Qwen 2x, decision 0009). Source CCTV is 320x240, so the crop is where small things become visible.
 
+What a look didn't show: a crop can cut the answer out of the picture, and a long span is looked at thinly. So
+unless the answer is yes, the result says how much of the picture was seen and that `unclear` isn't a no, and
+which closer or wider look would help, as long as the budget still pays for it (tools.zoom.look_again, off by default).
+
 Answer: {evidence, answer: yes|no|unclear, phase: early|middle|late|throughout}. Evidence comes first in the
 schema so the model describes before it concludes; `unclear` lowers the pressure to say yes to a leading
 question.
@@ -38,7 +42,7 @@ import threading
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import av
 import numpy as np
@@ -52,7 +56,7 @@ from anveshan.tools.errors import ToolModelError, ToolUsageError
 from anveshan.tools.frames import budget_line, frames_for
 from anveshan.tools.prompts import SystemUserPrompt, load_system_user
 from anveshan.tools.render import span as fmt_span
-from anveshan.tools.render import t
+from anveshan.tools.render import t, video_name
 from anveshan.tools.schemas import REGION_THIRDS, ZoomArgs, inline_schema
 
 ZOOM_SCHEMA_VERSION = 1
@@ -106,17 +110,18 @@ class ZoomParams:
         return cls(**{**asdict(p), **overrides})
 
 
-def plan_span(from_s: float, to_s: float, duration: float, p: ZoomParams) -> tuple[float, float, list[str]]:
-    """The span actually looked at: checked, clamped to the video and widened to min_span_s."""
+def plan_span(from_s: float, to_s: float, duration: float, p, tool: str = "zoom_in",
+              too_long: str = "Split it, or use get_timeline / search_events to find the part to look at",
+              ) -> tuple[float, float, list[str]]:
+    """The span actually looked at: checked, clamped to the video and widened to min_span_s. p: this tool's settings."""
     notes = []
     if to_s <= from_s:
         raise ToolUsageError(f"to_s ({t(to_s)}) must be later than from_s ({t(from_s)})")
     if from_s >= duration:
         raise ToolUsageError(f"from_s={t(from_s)} is past the end; the video is {t(duration)} s long")
     if to_s - from_s > p.max_span_s + EPS:
-        raise ToolUsageError(f"the span {fmt_span(from_s, to_s)} is {t(to_s - from_s)} s long; zoom_in looks at "
-                             f"{p.max_span_s:g} s at most. Split it, or use get_timeline / search_events "
-                             "to find the part to look at")
+        raise ToolUsageError(f"the span {fmt_span(from_s, to_s)} is {t(to_s - from_s)} s long; {tool} looks at "
+                             f"{p.max_span_s:g} s at most. {too_long}")
     a, b = max(0.0, from_s), min(duration, to_s)
     if (a, b) != (from_s, to_s):
         notes.append(f"note: clamped to the video (0.0–{t(duration)} s)")
@@ -125,7 +130,7 @@ def plan_span(from_s: float, to_s: float, duration: float, p: ZoomParams) -> tup
         c = (a + b) / 2
         a = min(max(0.0, c - need / 2), duration - need)
         a, b = max(0.0, a), max(0.0, a) + need
-        notes.append(f"note: widened to {fmt_span(a, b)} (zooms look at least {p.min_span_s:g} s)")
+        notes.append(f"note: widened to {fmt_span(a, b)} (a look covers at least {p.min_span_s:g} s)")
     return a, b, notes
 
 
@@ -362,12 +367,39 @@ async def ask_zoom(s, client, spec: ZoomSpec, video_path: Path, question: str, p
     clip = clip_path.read_bytes()
     system, user = prompt.system, user_text(prompt, spec, question)
     p = spec.params
-    attempts, answer, error = [], None, None
+
+    async def ask():
+        return await client.ask_video(clip, system, user, ZOOM_JSON_SCHEMA, spec.playback_fps, max_tokens=p.max_tokens,
+                                      name="zoom_answer", media_resolution=p.media_resolution)
+
+    r = await ask_checked(ask, ZoomAnswer.model_validate_json)
+    cost = gemini_cost(s, r.tokens_in, r.tokens_out) if p.vision == "gemini" else 0.0
+    if r.value is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_json_atomic({"key": key, "key_inputs": ki, "answer": r.value.model_dump(), "attempts": r.attempts,
+                           "tokens_in": r.tokens_in, "tokens_out": r.tokens_out, "cost_usd": cost,
+                           "clip_path": str(clip_path),
+                           "created": datetime.datetime.now().isoformat(timespec="seconds")}, path)
+    return ZoomCall(r.value, r.error, False, r.tokens_in, r.tokens_out, cost, r.latency_s, str(clip_path), key)
+
+
+@dataclass
+class Checked:
+    value: Any  # None: no valid reply
+    error: str | None
+    attempts: list[dict]
+    tokens_in: int
+    tokens_out: int  # thinking included
+    latency_s: float
+
+
+async def ask_checked(ask, parse) -> Checked:
+    """Ask a model until `parse` accepts its text, at most MAX_ATTEMPTS times; every attempt is paid for."""
+    attempts, value, error = [], None, None
     tin = tout = 0
     latency = 0.0
     for _ in range(MAX_ATTEMPTS):
-        raw = await client.ask_video(clip, system, user, ZOOM_JSON_SCHEMA, spec.playback_fps, max_tokens=p.max_tokens,
-                                     name="zoom_answer", media_resolution=p.media_resolution)
+        raw = await ask()
         tin += raw.prompt_tokens or 0
         tout += (raw.output_tokens or 0) + (raw.thinking_tokens or 0)
         latency += raw.latency_s
@@ -377,26 +409,21 @@ async def ask_zoom(s, client, spec: ZoomSpec, video_path: Path, question: str, p
         try:
             if raw.truncated or not raw.text:
                 raise ValueError(f"no complete output (finish_reason={raw.finish_reason})")
-            answer = ZoomAnswer.model_validate_json(raw.text)
+            value = parse(raw.text)
             attempts.append(a)
             error = None
             break
         except (ValidationError, ValueError) as e:
             error = f"invalid output: {str(e)[:300]}"
             attempts.append({**a, "error": error})
-    cost = gemini_cost(s, tin, tout) if p.vision == "gemini" else 0.0
-    if answer is not None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        write_json_atomic({"key": key, "key_inputs": ki, "answer": answer.model_dump(), "attempts": attempts,
-                           "tokens_in": tin, "tokens_out": tout, "cost_usd": cost, "clip_path": str(clip_path),
-                           "created": datetime.datetime.now().isoformat(timespec="seconds")}, path)
-    return ZoomCall(answer, error, False, tin, tout, cost, latency, str(clip_path), key)
+    return Checked(value, error, attempts, tin, tout, latency)
 
 
 # ---------------------------------------------------------------- the tool
 
 
 class ZoomResult(BaseModel):
+    handle: str
     video_id: str
     from_s: float
     to_s: float
@@ -411,12 +438,14 @@ class ZoomResult(BaseModel):
     budget: str
     clip_path: str | None
     usage: dict
+    look_again: list[str] = []
 
-    def render(self) -> str:
+    def render(self, scoped: bool = False) -> str:
         lines = list(self.notes)
-        lines.append(f"zoom {self.video_id} {fmt_span(self.start_s, self.end_s)}, {self.region}, {self.n_frames} frames: "
-                     f"{self.answer} ({self.phase})")
+        lines.append(f"{self.handle}  zoom {video_name(self.video_id, scoped)} {fmt_span(self.start_s, self.end_s)}, {self.region}, "
+                     f"{self.n_frames} frames: {self.answer} ({self.phase})")
         lines.append(f"evidence: {self.evidence}")
+        lines += self.look_again
         lines.append(self.budget)
         return "\n".join(lines)
 
@@ -434,7 +463,7 @@ def resolve_region(ctx: ToolContext, video_id: str, region: str | None, start: f
         return region_box(val, w, h), f"the {val} third"
     tv, tid = ctx.resolve_track(val)
     if tv != video_id:
-        raise ToolUsageError(f"{val} is a track of {tv}, not of {video_id}")
+        raise ToolUsageError(f"{val} is a track of {ctx.video_name(tv)}, not of {ctx.video_name(video_id)}")
     dets = load_detections(str(ctx.perception_dir(video_id) / "detections.parquet")).filter(
         pl.col("track_id") == tid)
     inside = dets.filter((pl.col("t") >= start - EPS) & (pl.col("t") <= end + EPS))
@@ -446,9 +475,42 @@ def resolve_region(ctx: ToolContext, video_id: str, region: str | None, start: f
     return pad_box(box, w, h, p.crop_pad_frac), f"the area of {val} ({dets['class_name'][0]})"
 
 
+def look_again(answer: str, spec: ZoomSpec, frame: tuple[int, int], frames_left: int, calls_left: int) -> list[str]:
+    """What a look that didn't say yes may have missed, and the look that would show it if the budget allows one."""
+    if answer == "yes":
+        return []
+    p, out = spec.params, []
+    if spec.box is not None:
+        x1, y1, x2, y2 = spec.box
+        share = (x2 - x1) * (y2 - y1) / (frame[0] * frame[1])
+        if share < 1:
+            hint = "; region whole shows all of it" if calls_left > 0 and frames_left >= spec.n_frames else ""
+            out.append(f"note: this look saw only {max(1, min(99, round(100 * share)))}% of the picture ({spec.region_label}){hint}")
+    if answer == "unclear":
+        dense = p.max_frames / p.max_fps  # the longest span still looked at at max_fps
+        closer = (spec.end - spec.start > dense + EPS and calls_left > 0
+                  and frames_left >= frames_for(p.min_span_s, p.max_frames, p.max_fps))
+        hint = (f"; this look had {spec.sample_fps:.1f} frames per second, one of {dense:g} s or less has {p.max_fps:g}"
+                if closer else "")
+        out.append(f"note: unclear is not a no{hint}")
+    return out
+
+
 def call_usage(call: ZoomCall) -> dict:
     return {"tokens_in": call.tokens_in, "tokens_out": call.tokens_out, "cost_usd": call.cost_usd,
             "cached": call.cached, "latency_s": call.latency_s}
+
+
+def check_budget(ctx: ToolContext, n: int, p) -> None:
+    """Refuse a look of n frames that the budget shared by zoom_in and find_boundaries can't pay for."""
+    if ctx.calls_left <= 0:
+        raise ToolUsageError(f"the look budget is used up ({ctx.zoom_max_calls} of {ctx.zoom_max_calls} calls); "
+                             f"{ctx.budget_spent_hint}")
+    if n > ctx.frames_left:
+        fits = ctx.frames_left >= frames_for(p.min_span_s, p.max_frames, p.max_fps)
+        hint = (f"a look of at most {ctx.frames_left / p.max_fps:.1f} s still fits" if fits
+                else f"no look fits any more; {ctx.budget_spent_hint}")
+        raise ToolUsageError(f"this look needs {n} frames but only {ctx.frames_left} are left; {hint}")
 
 
 async def zoom_in(ctx: ToolContext, a: ZoomArgs) -> ZoomResult:
@@ -457,28 +519,22 @@ async def zoom_in(ctx: ToolContext, a: ZoomArgs) -> ZoomResult:
     p = ZoomParams.from_settings(s, ctx.vision)
     start, end, notes = plan_span(a.from_s, a.to_s, v.duration_s, p)
     n = frames_for(end - start, p.max_frames, p.max_fps)
-    if ctx.calls_left <= 0:
-        raise ToolUsageError(f"the zoom budget is used up ({ctx.zoom_max_calls} of {ctx.zoom_max_calls} calls); "
-                             f"{ctx.budget_spent_hint}")
-    if n > ctx.frames_left:
-        fit_s = ctx.frames_left / p.max_fps
-        hint = (f"a zoom of at most {fit_s:.1f} s still fits" if ctx.frames_left >= frames_for(p.min_span_s, p.max_frames,
-                                                                                            p.max_fps)
-                else f"no zoom fits any more; {ctx.budget_spent_hint}")
-        raise ToolUsageError(f"this zoom needs {n} frames but only {ctx.frames_left} are left; {hint}")
+    check_budget(ctx, n, p)
     box, label = resolve_region(ctx, v.video_id, a.region, start, end, p)
     spec = ZoomSpec(v.video_id, ctx.video_sha(v.video_id), start, end, n, box, label, p)
     prompt = load_system_user("zoom", s.tools.zoom.prompt_version)
     call = await ask_zoom(s, ctx.client(), spec, ctx.video_path(v.video_id), a.question, prompt, s.paths.zoom_cache)
     if call.answer is None:
         raise ToolModelError(f"the vision model gave no valid answer twice ({call.error}). No frames or calls were taken "
-                             "from the zoom budget; retry once with a simpler question, or move on",
+                             "from the look budget; retry once with a simpler question, or move on",
                              usage=call_usage(call))
     ctx.frames_used += n
     ctx.zoom_calls += 1
-    return ZoomResult(video_id=v.video_id, from_s=a.from_s, to_s=a.to_s, start_s=start, end_s=end, region=label, n_frames=n,
+    return ZoomResult(handle=ctx.look_handle("Z", v.video_id, start, end), video_id=v.video_id, from_s=a.from_s, to_s=a.to_s, start_s=start, end_s=end, region=label, n_frames=n,
                       answer=call.answer.answer, evidence=call.answer.evidence, phase=call.answer.phase, notes=notes,
                       budget=budget_line(ctx.frames_left, ctx.calls_left, p.max_frames, p.max_fps, p.min_span_s,
                                          ctx.budget_spent_hint),
                       clip_path=call.clip_path,
-                      usage=call_usage(call))
+                      usage=call_usage(call),
+                      look_again=(look_again(call.answer.answer, spec, ctx.frame_size(v.video_id), ctx.frames_left,
+                                             ctx.calls_left) if s.tools.zoom.look_again else []))

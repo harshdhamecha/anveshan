@@ -80,6 +80,18 @@ class ZoomArgs(_Args):
         return _clean_text(v)
 
 
+class BoundariesArgs(_Args):
+    from_s: float
+    to_s: float
+    action: str = Field(min_length=1)
+    video: str | None = None
+
+    @field_validator("action")
+    @classmethod
+    def _a(cls, v: str) -> str:
+        return _required_text(v, "action")
+
+
 class TracksArgs(_Args):
     from_s: float
     to_s: float
