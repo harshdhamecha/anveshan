@@ -1,0 +1,495 @@
+{
+ "version": 1,
+ "created": "2026-12-28",
+ "split": "dev",
+ "about": "Yes/no questions about details the captions miss or get wrong, for testing zoom_in (Stage 7b). Drafted from frames of the 12 tuning videos, checked by a person who answered before seeing the draft. Favours a system that can look at the footage, on purpose.",
+ "captions": "gemini-3.8-flash/W8_S6",
+ "scoring": "Main score: check.agreed. Second score: check.agreed_before_seeing_draft. Fixed before the first run.",
+ "counts": {
+  "all": 20,
+  "agreed": 19,
+  "agreed_before_seeing_draft": 15
+ },
+ "questions": [
+  {
+   "id": "detail-7e2408ef49",
+   "split": "dev",
+   "video": "Vandalism038_x264",
+   "category": "Vandalism",
+   "level": 1,
+   "type": "detail",
+   "question": "Was the person on the bicycle wearing a helmet?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "no"
+   },
+   "look": [
+    5,
+    30
+   ],
+   "why": "Their head is bare.",
+   "check": {
+    "first": "no",
+    "final": "no",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-13b6f9a0bf",
+   "split": "dev",
+   "video": "Assault030_x264",
+   "category": "Assault",
+   "level": 1,
+   "type": "detail",
+   "question": "Did something end up on the lift floor during the fight?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "yes"
+   },
+   "look": [
+    31,
+    55
+   ],
+   "why": "A small white thing lies near the door corner from about 35 s.",
+   "check": {
+    "first": "no",
+    "final": "yes",
+    "agreed": true,
+    "agreed_before_seeing_draft": false
+   }
+  },
+  {
+   "id": "detail-9bd31c3f08",
+   "split": "dev",
+   "video": "Robbery088_x264",
+   "category": "Robbery",
+   "level": 1,
+   "type": "detail",
+   "question": "Were the two bottles still standing on the freezer after the robber left?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "no"
+   },
+   "look": [
+    138,
+    157
+   ],
+   "why": "The blue and the orange bottle are gone before 70 s.",
+   "check": {
+    "first": "unclear",
+    "final": "unclear",
+    "agreed": false,
+    "agreed_before_seeing_draft": false
+   }
+  },
+  {
+   "id": "detail-745ca8daac",
+   "split": "dev",
+   "video": "Arson020_x264",
+   "category": "Arson",
+   "level": 1,
+   "type": "detail",
+   "question": "Was the minivan still parked there when the video ended?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "no"
+   },
+   "look": [
+    55,
+    80
+   ],
+   "why": "It drives off at about 59 s, while the car burns.",
+   "check": {
+    "first": "no",
+    "final": "no",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-11f1a5217d",
+   "split": "dev",
+   "video": "Normal_Videos_930_x264",
+   "category": "Normal",
+   "level": 1,
+   "type": "detail",
+   "question": "Was there another phone lying on the desk while the man was on the phone?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "yes"
+   },
+   "look": [
+    0,
+    14
+   ],
+   "why": "It lies next to the keyboard.",
+   "check": {
+    "first": "yes",
+    "final": "yes",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-4844632036",
+   "split": "dev",
+   "video": "Robbery088_x264",
+   "category": "Robbery",
+   "level": 1,
+   "type": "detail",
+   "question": "Did the robber have a knife?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "yes"
+   },
+   "look": [
+    79,
+    84
+   ],
+   "why": "A blade is visible in the raised hand at 81.6–82.1 s.",
+   "check": {
+    "first": "yes",
+    "final": "yes",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-2208255062",
+   "split": "dev",
+   "video": "Shoplifting036_x264",
+   "category": "Shoplifting",
+   "level": 1,
+   "type": "detail",
+   "question": "Was the woman in the purple sari wearing bangles?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "yes"
+   },
+   "look": [
+    96,
+    118
+   ],
+   "why": "Visible on both wrists, clearest at 98 s and 106 s.",
+   "check": {
+    "first": "yes",
+    "final": "yes",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-81adb7eb75",
+   "split": "dev",
+   "video": "Vandalism038_x264",
+   "category": "Vandalism",
+   "level": 1,
+   "type": "detail",
+   "question": "Was there a white print on the front of the cyclist's shirt?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "yes"
+   },
+   "look": [
+    6,
+    13
+   ],
+   "why": "Visible at 8.5–11 s.",
+   "check": {
+    "first": "yes",
+    "final": "yes",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-90a0a35bc7",
+   "split": "dev",
+   "video": "Burglary079_x264",
+   "category": "Burglary",
+   "level": 1,
+   "type": "detail",
+   "question": "Did one of the people breaking in have writing on the back of their top?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "yes"
+   },
+   "look": [
+    294,
+    299
+   ],
+   "why": "A light line of text across the back, clearest at 297–298 s.",
+   "check": {
+    "first": "yes",
+    "final": "yes",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-f4f4cf38d9",
+   "split": "dev",
+   "video": "Normal_Videos_939_x264",
+   "category": "Normal",
+   "level": 1,
+   "type": "detail",
+   "question": "Did the man in the pink shirt leave any banknotes on the counter when he stepped away?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "no"
+   },
+   "look": [
+    10,
+    26
+   ],
+   "why": "He picks them all up at about 12 s, and the counter stays empty.",
+   "check": {
+    "first": "yes",
+    "final": "no",
+    "agreed": true,
+    "agreed_before_seeing_draft": false
+   }
+  },
+  {
+   "id": "detail-85d13bfa6e",
+   "split": "dev",
+   "video": "Stealing088_x264",
+   "category": "Stealing",
+   "level": 1,
+   "type": "detail",
+   "question": "Was there a picture or writing on the front of the hooded person's top?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "yes"
+   },
+   "look": [
+    99,
+    103
+   ],
+   "why": "A light print on the chest at about 100.8 s.",
+   "check": {
+    "first": "no",
+    "final": "yes",
+    "agreed": true,
+    "agreed_before_seeing_draft": false
+   }
+  },
+  {
+   "id": "detail-40286d130d",
+   "split": "dev",
+   "video": "Normal_Videos_930_x264",
+   "category": "Normal",
+   "level": 1,
+   "type": "detail",
+   "question": "Does the man at the desk wear glasses?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "no"
+   },
+   "look": [
+    20,
+    62
+   ],
+   "why": "No glasses, clearest at 42–60 s.",
+   "check": {
+    "first": "no",
+    "final": "no",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-0554e08a86",
+   "split": "dev",
+   "video": "Abuse037_x264",
+   "category": "Abuse",
+   "level": 1,
+   "type": "detail",
+   "question": "Did the white car that drove through the yard have a taxi sign on its roof?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "no"
+   },
+   "look": [
+    3,
+    26
+   ],
+   "why": "The roof is bare.",
+   "check": {
+    "first": "no",
+    "final": "no",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-901152eb31",
+   "split": "dev",
+   "video": "Normal_Videos_939_x264",
+   "category": "Normal",
+   "level": 1,
+   "type": "detail",
+   "question": "Was it money that the man in the pink shirt held up in front of his face?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "yes"
+   },
+   "look": [
+    16,
+    23
+   ],
+   "why": "He holds up banknotes. The captions call it a small packaged item.",
+   "check": {
+    "first": "yes",
+    "final": "yes",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-299b7b7fb0",
+   "split": "dev",
+   "video": "Arrest044_x264",
+   "category": "Arrest",
+   "level": 1,
+   "type": "detail",
+   "question": "Was the officer in the yellow jacket wearing sunglasses?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "yes"
+   },
+   "look": [
+    23,
+    31
+   ],
+   "why": "Dark glasses, clearest at 26–28 s and 91–93 s.",
+   "check": {
+    "first": "no",
+    "final": "yes",
+    "agreed": true,
+    "agreed_before_seeing_draft": false
+   }
+  },
+  {
+   "id": "detail-5fe6286df2",
+   "split": "dev",
+   "video": "Shoplifting036_x264",
+   "category": "Shoplifting",
+   "level": 1,
+   "type": "detail",
+   "question": "Was the man in the green checked shirt wearing a cap?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "no"
+   },
+   "look": [
+    20,
+    56
+   ],
+   "why": "His head is bare.",
+   "check": {
+    "first": "no",
+    "final": "no",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-167f43cdb3",
+   "split": "dev",
+   "video": "Burglary079_x264",
+   "category": "Burglary",
+   "level": 1,
+   "type": "detail",
+   "question": "Did any of the people breaking in have a scooter?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "no"
+   },
+   "look": [
+    303,
+    316
+   ],
+   "why": "One caption says so, but it looks like a sledgehammer standing on its head.",
+   "check": {
+    "first": "no",
+    "final": "no",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-e2999937e1",
+   "split": "dev",
+   "video": "Normal_Videos_926_x264",
+   "category": "Normal",
+   "level": 1,
+   "type": "detail",
+   "question": "Was the man carrying the box wearing glasses?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "no"
+   },
+   "look": [
+    0,
+    2
+   ],
+   "why": "No glasses, clearest at 0.5–1.3 s.",
+   "check": {
+    "first": "no",
+    "final": "no",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-8dd36feb04",
+   "split": "dev",
+   "video": "Abuse037_x264",
+   "category": "Abuse",
+   "level": 1,
+   "type": "detail",
+   "question": "Was a dog left lying on the road after the white car drove off?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "yes"
+   },
+   "look": [
+    21,
+    58
+   ],
+   "why": "It lies still in the middle of the road from about 23 s on.",
+   "check": {
+    "first": "yes",
+    "final": "yes",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  },
+  {
+   "id": "detail-f92a50259a",
+   "split": "dev",
+   "video": "Arrest044_x264",
+   "category": "Arrest",
+   "level": 1,
+   "type": "detail",
+   "question": "Was the arrested man wearing a hat when the police led him out?",
+   "answer": {
+    "kind": "yes_no",
+    "value": "no"
+   },
+   "look": [
+    88,
+    97
+   ],
+   "why": "His head is bare. A light cap appears in captions of the earlier scenes.",
+   "check": {
+    "first": "no",
+    "final": "no",
+    "agreed": true,
+    "agreed_before_seeing_draft": true
+   }
+  }
+ ]
+}
