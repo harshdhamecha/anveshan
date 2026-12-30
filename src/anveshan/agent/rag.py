@@ -42,6 +42,10 @@ def llm_exceptions() -> tuple[type[BaseException], ...]:
 
 
 class Rag:
+    """Also the base of the all-captions baseline, which only changes where the captions come from and the prompt."""
+
+    source = "search_events"  # the name of the first step in LangSmith
+
     def __init__(self, s, planner: str, llm: BaseChatModel, prompt: SystemUserPrompt | None = None,
                  saved_hits: dict[tuple[str, str], list[dict]] | None = None):
         """saved_hits: (video id, question) -> an earlier run's search results, used instead of searching."""
@@ -51,39 +55,44 @@ class Rag:
             raise ValueError(f"the prompt describes another caption order than rag.caption_order: {s.rag.caption_order}")
         self.llm = structured(s, planner, llm)
 
-    def messages(self, question: str, hits: list[SearchHitOut], duration_s: float) -> list:
+    def caption_lines(self, hits: list[SearchHitOut]) -> list[str]:
         by_time = self.s.rag.caption_order == "time"
         ranked = list(enumerate(hits, 1))
         if by_time:
             ranked.sort(key=lambda x: (x[1].start_s, PHASES.index(x[1].phase) if x[1].phase in PHASES else 0, x[0]))
-        lines = [event_line(h.handle, h.start_s, h.end_s, h.phase, h.text, h.objects, h.anomaly, h.n_repeats)
-                 + (f" (match {rank})" if by_time else "") for rank, h in ranked]
-        user = self.prompt.user.format(duration=t(duration_s), captions="\n".join(lines) or "(no captions)",
+        return [event_line(h.handle, h.start_s, h.end_s, h.phase, h.text, h.objects, h.anomaly, h.n_repeats)
+                + (f" (match {rank})" if by_time else "") for rank, h in ranked]
+
+    def messages(self, question: str, hits: list, duration_s: float) -> list:
+        user = self.prompt.user.format(duration=t(duration_s), captions="\n".join(self.caption_lines(hits)) or "(no captions)",
                                        question=question)
         return [SystemMessage(self.prompt.system), HumanMessage(user)]
 
     async def __call__(self, question: str, ctx: ToolContext) -> Outcome:
+        calls: list[dict] = []
         try:
-            return await self._answer(question, ctx)
+            return await self._answer(question, ctx, calls)
         except llm_exceptions() as e:
-            raise InfraError(f"{type(e).__name__}: {e}") from e
+            err = InfraError(f"{type(e).__name__}: {e}")
+            err.cost_usd = sum(c["cost_usd"] for c in calls)  # calls before the failure were paid for
+            raise err from e
 
-    async def _search(self, question: str, ctx: ToolContext) -> list[SearchHitOut]:
+    async def _captions(self, question: str, ctx: ToolContext) -> list:
         if self.saved_hits is None:
             return (await search_events(ctx, SearchArgs(query=question, k=self.s.rag.k))).hits
         video = ctx.video(None).video_id
         return [SearchHitOut(**h, video_id=video) for h in self.saved_hits[video, question]]
 
-    async def _answer(self, question: str, ctx: ToolContext) -> Outcome:
+    async def _answer(self, question: str, ctx: ToolContext, calls: list[dict]) -> Outcome:
         t0 = time.perf_counter()
-        with langsmith.trace("search_events", run_type="retriever", inputs={"query": question}) as run:
-            hits = await self._search(question, ctx)
+        with langsmith.trace(self.source, run_type="retriever", inputs={"query": question}) as run:
+            hits = await self._captions(question, ctx)
             dumped = [h.model_dump(mode="json", exclude={"video_id"}) for h in hits]
             run.end(outputs={"hits": dumped})
         duration = ctx.video(None).duration_s
         msgs = self.messages(question, hits, duration)
         trace = {"question": question, "hits": dumped, "search_latency_s": round(time.perf_counter() - t0, 3),
-                 "messages": [{"role": m.type, "text": m.content} for m in msgs], "calls": []}
+                 "messages": [{"role": m.type, "text": m.content} for m in msgs], "calls": calls}
         answer = None
         for _ in range(ATTEMPTS):
             t1 = time.perf_counter()
