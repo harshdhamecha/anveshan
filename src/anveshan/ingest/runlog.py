@@ -84,6 +84,12 @@ def newest_run(parent: Path) -> Path | None:
 def start_run(runs_dir: Path, folder: str, command: str) -> Path:
     """New run folder (see new_run_dir) with logging to console + <command>.log inside it."""
     run_dir = new_run_dir(runs_dir, folder)
+    log_to(run_dir, command)
+    return run_dir
+
+
+def log_to(run_dir: Path, command: str) -> None:
+    """Log to the console and to <command>.log in the run folder (appended, for a run that is continued)."""
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s", "%H:%M:%S")
     root = logging.getLogger()
     root.setLevel(logging.INFO)
@@ -94,7 +100,6 @@ def start_run(runs_dir: Path, folder: str, command: str) -> Path:
         root.addHandler(h)
     for noisy in ("ultralytics", "matplotlib"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
-    return run_dir
 
 
 def write_parquet_atomic(df: pl.DataFrame, path: Path) -> None:

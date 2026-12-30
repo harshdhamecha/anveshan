@@ -250,6 +250,16 @@ class GeminiClient:
         return await self._generate(system, parts, self.call_config(schema, max_tokens=max_tokens,
                                                                      media_resolution=media_resolution))
 
+    async def ask_images(self, images: list[tuple[str, bytes]], system: str, user: str, schema: dict, *,
+                         max_tokens: int | None = None, media_resolution: str | None = None) -> RawResponse:
+        """JPEG pictures in order, each with its label as text before it (find_boundaries' `labelled` frames)."""
+        T = self.T
+        parts = []
+        for label, jpeg in images:
+            parts += [T.Part(text=label), T.Part(inline_data=T.Blob(data=jpeg, mime_type="image/jpeg"))]
+        return await self._generate(system, [*parts, T.Part(text=user)],
+                                    self.call_config(schema, max_tokens=max_tokens, media_resolution=media_resolution))
+
     async def ask_text(self, system: str, user: str, schema: dict, *, max_tokens: int | None = None,
                        name: str = "answer") -> RawResponse:
         cfg = self.call_config(schema, max_tokens=max_tokens)

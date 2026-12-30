@@ -4,7 +4,7 @@ Loads configs/default.yaml and .env into a single Pydantic settings object.
 
 Implemented sections: paths, perception, windows, gate (stage 1), captioning (stage 2), judge (stage 3a),
 eval.gate_eval, eval.judge_select, eval.caption_metrics, eval.gate_impact, index (stage 4), eval.retrieval,
-models and tools (stage 5), eval.questions (stage 6). The other sections (vllm, indexing, agent) are still stubs and are ignored when loading; they will be filled in by the
+models and tools (stage 5), eval.questions (stage 6), rag, all_captions, action and agent (stage 7). The other sections (vllm, indexing) are still stubs and are ignored when loading; they will be filled in by the
 stages that use them.
 
 Precedence (highest first): explicit kwargs, environment variables, .env, YAML. Environment overrides
@@ -498,6 +498,7 @@ class ToolZoomSettings(BaseModel):
     crop_pad_frac: float = Field(0.1, ge=0, le=1)
     crop_long_side: int = Field(640, ge=32)
     interpolation: Literal["cubic", "linear", "nearest"] = "cubic"
+    look_again: bool = False
 
     @model_validator(mode="after")
     def _spans(self) -> "ToolZoomSettings":
@@ -507,6 +508,30 @@ class ToolZoomSettings(BaseModel):
             raise ValueError("tools.zoom.upscale values must be >= 1")
         if set(self.max_tokens) != {"gemini", "qwen"} or any(v < 1 for v in self.max_tokens.values()):
             raise ValueError("tools.zoom.max_tokens needs a value >= 1 for both gemini and qwen")
+        return self
+
+
+class ToolBoundariesSettings(BaseModel):
+    """Stage 7b: find_boundaries. Its frames and calls come out of tools.zoom's budget."""
+
+    prompt_version: int = Field(1, ge=1)
+    frame_style: Literal["strip", "labelled"] = "strip"
+    max_frames: int = Field(32, ge=2)
+    max_fps: float = Field(5.0, gt=0)
+    min_span_s: float = Field(2.0, gt=0)
+    max_span_s: float = Field(32.0, gt=0)
+    pad_s: float = Field(8.0, ge=0)
+    max_looks: int = Field(3, ge=1)
+    max_tokens: dict[VisionName, int] = Field(default_factory=lambda: {"gemini": 4096, "qwen": 400})
+    strip_px: int = Field(28, ge=12)
+    jpeg_quality: int = Field(95, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def _spans(self) -> "ToolBoundariesSettings":
+        if self.min_span_s > self.max_span_s:
+            raise ValueError("tools.boundaries.min_span_s must be <= max_span_s")
+        if self.pad_s * 2 >= self.max_span_s:
+            raise ValueError("tools.boundaries.pad_s must be under half of max_span_s")
         return self
 
 
@@ -562,6 +587,7 @@ class ToolsSettings(BaseModel):
     search: ToolSearchSettings = Field(default_factory=ToolSearchSettings)
     timeline: ToolTimelineSettings = Field(default_factory=ToolTimelineSettings)
     zoom: ToolZoomSettings = Field(default_factory=ToolZoomSettings)
+    boundaries: ToolBoundariesSettings = Field(default_factory=ToolBoundariesSettings)
     tracks: ToolTracksSettings = Field(default_factory=ToolTracksSettings)
     clip: ToolClipSettings = Field(default_factory=ToolClipSettings)
     eval: ToolEvalSettings | None = None
@@ -603,7 +629,27 @@ class IndexingSettings(BaseModel):
 
 
 class AgentSettings(BaseModel):
-    pass
+    """Stage 7b: anveshan.agent.loop."""
+
+    prompt_version: int = Field(ge=1)
+    tool_sets: dict[str, list[str]]
+    main_tool_set: str
+    max_steps: int = Field(ge=2)
+    max_input_tokens: int = Field(gt=0)
+    max_tokens: int = Field(gt=0)
+    timeout_s: float = Field(gt=0)
+    max_question_chars: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _main(self) -> "AgentSettings":
+        if self.main_tool_set not in self.tool_sets:
+            raise ValueError("agent.main_tool_set must be one of agent.tool_sets")
+        return self
+
+
+class ActionSettings(BaseModel):
+    prompt_version: int = Field(ge=1)
+    max_tokens: int = Field(gt=0)
 
 
 class RagSettings(BaseModel):
@@ -611,6 +657,12 @@ class RagSettings(BaseModel):
     k: int = Field(ge=1)
     caption_order: Literal["match", "time"]
     max_tokens: int = Field(gt=0)
+
+
+class AllCaptionsSettings(BaseModel):
+    prompt_version: int = Field(ge=1)
+    max_tokens: int = Field(gt=0)
+    max_caption_tokens: int = Field(gt=0)
 
 
 class LangSmithSettings(BaseModel):
@@ -934,6 +986,7 @@ class HarnessSettings(BaseModel):
     seed: int = 42
     usd_per_question: dict[str, float]
     cost_confirm_usd: float = Field(ge=0)
+    max_run_usd: float = Field(gt=0)
 
     @field_validator("questions")
     @classmethod
@@ -952,6 +1005,23 @@ class HarnessSettings(BaseModel):
         return self
 
 
+class BoundaryEvalSettings(BaseModel):
+    """Stage 7b Part C3: anveshan.eval.boundary_eval."""
+
+    seed: int = 42
+    n_boot: int = Field(2000, ge=100)
+    answers_from: Path
+    first_n: dict[Literal["near", "correct", "wrong", "never"], int]
+    never_span_s: float = Field(gt=0)
+    usd_per_item: dict[Literal["strip", "labelled"], float]
+    concurrency: int = Field(16, ge=1)
+
+    @field_validator("answers_from")
+    @classmethod
+    def _absolute(cls, v: Path) -> Path:
+        return v if v.is_absolute() else ROOT / v
+
+
 class EvalSettings(BaseModel):
     # Only the keys used by typed code are modelled; eval.selection etc. are read by scripts.
     gate_eval: GateEvalSettings | None = None
@@ -965,6 +1035,7 @@ class EvalSettings(BaseModel):
     retrieval_experiments: RetrievalExperimentsSettings | None = None
     questions: QuestionsSettings | None = None
     harness: HarnessSettings | None = None
+    boundary_eval: BoundaryEvalSettings | None = None
 
 
 # ---------------------------------------------------------------- root
@@ -983,6 +1054,9 @@ class Settings(BaseSettings):
     tools: ToolsSettings | None = None
     mcp: McpSettings | None = None
     rag: RagSettings | None = None
+    all_captions: AllCaptionsSettings | None = None
+    action: ActionSettings | None = None
+    agent: AgentSettings | None = None
     langsmith: LangSmithSettings | None = None
     # From .env (no prefix). SecretStr keeps them out of reprs and logs.
     gemini_api_key: SecretStr | None = Field(None, validation_alias="GEMINI_API_KEY")
