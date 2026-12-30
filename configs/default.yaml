@@ -248,7 +248,7 @@ index:                            # stage 4: event index in Postgres + pgvector 
         timeout_s: 60
 
 tools:                            # stage 5: agent tools (anveshan.tools; decision 0016)
-  prompt_version: 2               # docs/prompts/tools_v<N>.md: every tool and argument description (a prompt)
+  prompt_version: 4               # docs/prompts/tools_v<N>.md: every tool and argument description (a prompt); v5 tried, not used
   window_set: gated               # search / timeline see what production sees (gate-kept windows only)
   search:
     k: 5                          # default results per search (= Stage 4 and the RAG baseline)
@@ -262,8 +262,8 @@ tools:                            # stage 5: agent tools (anveshan.tools; decisi
     max_fps: 5                    # short zooms are sampled densely, long ones at max_frames / span
     min_span_s: 2.0               # shorter spans are widened evenly around their centre
     max_span_s: 16.0              # longer spans are refused (split them)
-    frame_budget: 96              # per question: each call charges its frames (model-neutral, unlike tokens)
-    max_calls: 4                  # per question, a safety cap against a looping planner
+    frame_budget: 96              # per question, shared with find_boundaries: each call charges its frames (model-neutral, unlike tokens)
+    max_calls: 4                  # per question, shared too: a safety cap against a looping planner
     max_tokens: {gemini: 4096, qwen: 400}   # output cap per vision model. Gemini's thinking counts towards it and
                                   # thinking_budget 0 doesn't turn it off: at 400 it left no room for the answer
                                   # (2026-12-23 probe on cut-off dev calls: up to 2236 tokens needed)
@@ -274,6 +274,19 @@ tools:                            # stage 5: agent tools (anveshan.tools; decisi
     crop_pad_frac: 0.1            # region crops are padded by this share of the frame's longer side
     crop_long_side: 640           # a crop is resized so its longer side is this many px
     interpolation: cubic
+    look_again: false             # say what a look without a yes may have missed; tried 2026-12-29 with agent_v4 + tools_v5
+  boundaries:                     # stage 7b: find_boundaries, when an action starts and ends (budget: tools.zoom's)
+    prompt_version: 1             # docs/prompts/boundaries_v<N>.md
+    frame_style: strip            # strip: a clip with the frame number under the picture | labelled: separate pictures (Gemini)
+    max_frames: 32                # per call, as for zoom; at 32 s that is one frame per second
+    max_fps: 5
+    min_span_s: 2.0
+    max_span_s: 32.0
+    pad_s: 8.0                    # the fixed script (rag_timed) looks this far on each side of the first answer
+    max_looks: 3                  # ... and at most this often per question
+    max_tokens: {gemini: 4096, qwen: 400}
+    strip_px: 28                  # height of the number strip, in source pixels
+    jpeg_quality: 95              # labelled pictures
   tracks:
     person_classes: [person]
     vehicle_classes: [bicycle, car, motorcycle, bus, truck]
@@ -328,15 +341,32 @@ rag:                              # stage 7a: plain-RAG baseline (anveshan.agent
   caption_order: match            # match: best match first | time: by start time, with the search rank shown (prompt v4)
   max_tokens: 16384               # output cap per call, thinking included, so it must leave room for a thinking level
 
+all_captions:                     # stage 7b: every caption of the video in one call (anveshan.agent.all_captions)
+  prompt_version: 1               # docs/prompts/all_captions_v<N>.md
+  max_tokens: 16384               # output cap per call, as for rag
+  max_caption_tokens: 8000        # a video with more stops the run instead of being cut (longest dev video: ~5100)
+
+action:                           # stage 7b: question + first answer -> one visible action (anveshan.agent.action)
+  prompt_version: 2               # docs/prompts/action_v<N>.md
+  max_tokens: 2048
+
 langsmith:                        # hosted traces of eval runs, beside the full copy on disk (key: LANGSMITH_API_KEY)
   endpoint: https://aws.api.smith.langchain.com   # the account's region (its web address is aws.smith.langchain.com)
   project: anveshan
   monthly_traces: 5000            # free plan. Runs stop sending at this many a month (counted from runs/), never pay
   flush_timeout_s: 60
 
-agent:
-  max_steps: 8                    # maximum tool-call iterations per question
-  max_tokens_per_question: 16000  # token budget across all steps for one question
+agent:                            # stage 7b: the agent loop (anveshan.agent.loop)
+  prompt_version: 2               # docs/prompts/agent_v<N>.md; v3 and v4 tried, not used
+  tool_sets:                      # --tools: what the planner may call
+    captions: [search_events, get_timeline, list_tracks]
+    all: [search_events, get_timeline, list_tracks, zoom_in]
+  main_tool_set: all              # the main system (2026-12-29): as good as `captions` on the 40, better on details
+  max_steps: 8                    # planner calls per question; the last one can only answer
+  max_input_tokens: 60000         # summed over a question's planner calls (each re-sends the history); then it must answer
+  max_tokens: 4096                # output cap per planner call. Real replies take under 500; one ran on to 16384 ($0.06)
+  timeout_s: 180                  # per question; running out is a failure of ours, not a wrong answer
+  max_question_chars: 500
 
 eval:
   seed: 42                        # random seed for question sampling and splits
@@ -565,8 +595,17 @@ eval:
     concurrency: 8                # questions at a time; each has its own database connection
     n_boot: 2000                  # paired bootstrap over videos (anveshan.eval.compare_runs)
     seed: 42
-    usd_per_question: {rag: 0.002}   # estimate for the cost guard
+    usd_per_question: {rag: 0.002, all_captions: 0.002, agent-captions: 0.0145, agent-all: 0.022}   # estimate for the cost guard
     cost_confirm_usd: 2.0         # runs estimated above this need --yes
+    max_run_usd: 3.0              # real cost: past this no new question starts (--resume continues the run)
+  boundary_eval:                  # stage 7b: anveshan.eval.boundary_eval, find_boundaries alone on saved answers
+    seed: 42
+    n_boot: 2000
+    answers_from: runs/answers/rag/sonnet/gemini-3.8-flash/dev/20261227-020807_b97a33a   # Sonnet's RAG, tuning videos
+    first_n: {near: 5, correct: 2, wrong: 1, never: 2}   # the first look at both frame styles
+    never_span_s: 26.0            # "never" questions: a random range this long (the median range of the others)
+    usd_per_item: {strip: 0.0065, labelled: 0.015}   # measured on the first 10; estimate for the cost guard (eval.harness.cost_confirm_usd)
+    concurrency: 16               # items at a time; almost all of the time is waiting for Gemini
   retrieval_experiments:          # stage 4 follow-ups: anveshan.eval.retrieval_experiments (decisions 0012, 0015)
     text_variants:                # embedded-text templates compared (fields: who, action, where, objects, scene)
       who_action_where: "{who} {action}, {where}"
