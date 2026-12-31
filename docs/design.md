@@ -181,6 +181,9 @@ last the conversation), a 50-call / 1,600-frame Gemini zoom budget per session, 
 result with a ref, plus a video list, a timeline resource, clip links and an `investigate` prompt. Tested from
 Claude Code on Vandalism036 (7 calls, $0.009).
 
+Stage 7b also built `find_boundaries(from_s, to_s, action)`, which looks for the start and end of an action in numbered
+frames. Alone, it fixed 16 answers and broke 13, so neither the agent nor MCP clients get it (decision 0017).
+
 1. Implement each tool as a plain Python function with typed inputs (Pydantic) and clear error
    messages the LLM can act on ("no events found between 14:00 and 14:05").
 2. Cap output size, e.g. at most 10 events per search, so tool results don't flood the agent's
@@ -204,6 +207,29 @@ Claude Code on Vandalism036 (7 calls, $0.009).
 ## Phase 3: plain RAG baseline and agent loop (Dec 14–16)
 
 **Goal:** the comparison point first, then the agent.
+
+**As built (Stages 7a and 7b, measured 2026-12-29; decision 0017).** Four systems on the same 357 dev questions, from 20
+videos never used for tuning, with Gemini 3.8 Flash as planner:
+
+| System | Right | Cost per question |
+|---|---|---|
+| Plain RAG (top 10 captions, one answer) | 126 | $0.002 |
+| Every caption of the video, one answer | 128 | $0.002 |
+| Agent, captions only | 140 | $0.014 |
+| **Agent with `zoom_in` (the main system)** | **147** | $0.022 |
+
+- The agent beats RAG by 5.9 points (95% interval +1.8 to +10.2) at about 15 times the cost.
+- **Against the hypothesis above:** it does better on multi-step questions ("what happens next": 13 right of 63, against 5)
+  and costs more, as expected. On single events it is ahead, but not clearly (32 of 165, against 22). On
+  unanswerable questions it does **not** beat RAG (both 48 of 51).
+- `zoom_in` doesn't clearly help on these questions (+2.0 points, −1.9 to +5.6). It does on details that captions leave
+  out: 16 right of 20, against 7, on a set made for that purpose.
+- Different from the plan below: LangChain's loop with our own limits, 60,000 input tokens per question, no `confidence`
+  field, evidence cited as handles (E2, Z1), and no rule to zoom before calling something an anomaly. The local planner is
+  Gemma 4 12B (0020) and comes in Stage 7c.
+- Test-split results come in Stage 8.
+
+The original plan:
 
 1. **Baseline** (half a day): embed the question, fetch the top 5 events, answer once in JSON
    (answer, time window, not_found). Everything is measured against this.

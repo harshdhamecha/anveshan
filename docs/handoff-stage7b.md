@@ -5,14 +5,20 @@ For the next session. Read this first, then `docs/prompts/stage7b-agent-prompt.m
 
 ## Where we are
 
-The agent is built, measured and frozen. All work is **uncommitted on `main`** (last commit `bb38483`); the user does the commits.
-The last full check had 594 tests passing and ruff clean. Nothing is running: the reranker is stopped, Postgres is up in Docker.
+The agent is built, measured and frozen, and the code is committed (`639ea50`). The docs and the Sonnet planner were added on 2026-12-30 and are
+**uncommitted**; the user does the commits. The last full check had 599 tests passing and ruff clean. Nothing is running: the reranker is stopped, Postgres is up in Docker.
 
 **Left in Stage 7b:**
 
-1. **Part F: Sonnet as the agent's planner**, a try on 10 questions. Claude proposed it; **the user hasn't answered yet**.
-2. **Docs** (list below).
-3. **Final report**, as described in §8 step 7 of the build prompt.
+1. ~~Part F: Sonnet as the agent's planner~~: done 2026-12-30 on all 40 questions. 22 right, the same as Gemini. Run
+   `agent-all/sonnet/…/20261230-121201_639ea50`; ignore `20261230-120653` (faulty). Details in decision 0017.
+2. ~~Docs~~: done 2026-12-30 (list below).
+3. ~~Final report~~: given 2026-12-30. The results are in decision 0017.
+
+## Sonnet as planner on all dev questions (done 2026-12-30)
+
+Check: 143 of 357 right, Gemini 147 (no clear difference). Sonnet finds more events and invents far more. Details in decision 0017.
+Runs: check `20261230-123738_639ea50`, tuning `20261230-130516_639ea50` (258 of 260).
 
 ## Results
 
@@ -65,7 +71,7 @@ moved the total by 3, so differences of that size on the 40 mean nothing.
 - The check questions are used up: totals only, don't read single answers, don't tune on them.
 - Never touch the test split.
 
-## Next: Part F, if the user says yes
+## Part F (done 2026-12-30; this was the plan)
 
 `ClaudeCode` (`src/anveshan/agent/claude_code.py:67`) makes one `claude -p` call with all tools off and one fixed JSON schema. Keep
 the tools off: our loop must stay in charge. It needs a `bind_tools` that puts the tool descriptions and history into the text and
@@ -81,7 +87,7 @@ To check first:
 - Take the 10 from the 40 (`--questions-from eval/agent_dev40_v1.json --limit 10`). Report time and plan usage per question. A bigger
   run needs a new OK.
 
-## Next: docs
+## Docs (done 2026-12-30)
 
 - `docs/decisions/0017-agent-design.md` (new; the number is reserved): the answer format and scoring from 7a, the ladder and its
   results, the loop and limits, `find_boundaries`, what was tried and dropped, known limits.

@@ -387,6 +387,8 @@ fall while everything else rises.
 
 ## 6. Cost
 
+*Measured costs are in decision 0017 ("Measured costs"). The table below is the estimate from before the build.*
+
 Rough estimates at today's prices; **everything doubles after 2026-12-31**. Agent numbers are guesses until STOP 2.
 
 | Work | Questions | Per question | Total |

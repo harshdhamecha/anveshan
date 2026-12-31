@@ -83,6 +83,11 @@ fixed where found; report that share next to the final scores.
 **Build:** `src/anveshan/agent/rag.py` (embed → top-5 → one structured answer) and `src/anveshan/eval/{metrics.py, harness.py}`. The harness takes questions, writes answers + traces + scores, and records the run with its config and git hash (reuse `ingest/runlog.start_run`). Produce the **first end-to-end numbers on dev** with the Gemini planner and both indexes.
 
 ### Dec 24: Stage 7b, agent loop (Gemini planner)
+**Agent built and measured 2026-12-29** (decision 0017): `src/anveshan/agent/{loop,middleware}.py`, prompt `agent_v2`. On 357
+dev questions from unused videos: agent with `zoom_in` 147 right, agent on captions only 140, all captions in one call
+128, RAG 126. $0.022 a question; Stage 7b cost about $20. `find_boundaries` was built and not adopted (16 fixed, 13
+broken). Sonnet as the agent's planner: 143 of 357
+right against Gemini's 147, with more events found and more invented.
 **Learn:** function calling on the wire (OpenAI-style `tools`/`tool_calls` messages), loop structure, stop conditions, the step and token budget, context growth, and forced final answers.
 **Build:** `src/anveshan/agent/{loop.py, prompts, trace.py}`: built with LangChain's agent API on LangGraph (changed 2026-12-26; it was to be written by hand). Every step goes to JSONL (tool, args, result, tokens, latency). The system prompt lives in `docs/prompts/agent_v1.md`. Run on dev and compare with RAG per level.
 
