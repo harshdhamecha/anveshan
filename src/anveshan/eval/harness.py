@@ -128,7 +128,7 @@ class Workers:
         self.conns = [db.connect(s) for _ in range(n)]
         self.free: asyncio.Queue = asyncio.Queue()
         for c in self.conns:
-            self.free.put_nowait((c, CachedEmbedder(inner, c), make_reranker(s, c)))
+            self.free.put_nowait((c, CachedEmbedder(inner, c), make_reranker(s, c) if s.index.rerank.enabled else None))
 
     def context(self, res, video: str) -> ToolContext:
         conn, emb, rr = res
@@ -362,12 +362,17 @@ async def main_async(args) -> int:
         args.tools = s.agent.main_tool_set
     changed = {k: v for k, v in {"prompt_version": args.prompt_version, "k": args.k,
                                     "caption_order": args.caption_order}.items() if v is not None}
+    if args.system == "agent" and "prompt_version" in changed:
+        planner = s.models.planner[args.planner].model_copy(update={"agent_prompt_version": changed.pop("prompt_version")})
+        s = s.model_copy(update={"models": s.models.model_copy(update={"planner": s.models.planner | {args.planner: planner}})})
     if changed and args.system != "rag":
-        raise SystemExit("--prompt-version, --k and --caption-order are for --system rag")
+        raise SystemExit("--k and --caption-order are for --system rag, --prompt-version for rag and agent")
     name = f"agent-{args.tools}" if args.system == "agent" else args.system
     if args.system == "agent" and args.tools not in s.agent.tool_sets:
         raise SystemExit(f"--tools must be one of agent.tool_sets: {', '.join(s.agent.tool_sets)}")
     s = s.model_copy(update={"rag": s.rag.model_copy(update=changed)})
+    if args.no_rerank:
+        s = s.model_copy(update={"index": s.index.model_copy(update={"rerank": s.index.rerank.model_copy(update={"enabled": False})})})
     if args.thinking_level:
         s = with_thinking(s, args.planner, args.thinking_level)
     p = s.models.planner[args.planner]
@@ -403,10 +408,13 @@ async def main_async(args) -> int:
         print("nothing to do")
         return 0
 
-    if args.system in SEARCHING and hits is None:
+    if args.system in SEARCHING and hits is None and not args.no_rerank:
         check_reranker(s)
     model_info = await check_planner(s, args.planner)
-    workers = Workers(s, args.vision, args.split, min(h.concurrency, len(todo)))  # fails here if Postgres is down
+    at_once = min(h.concurrency, len(todo))
+    if p.provider == "claude_code":  # more would wait for a free process while their question's time runs out
+        at_once = min(at_once, p.concurrency)
+    workers = Workers(s, args.vision, args.split, at_once)  # fails here if Postgres is down
     meta = {"system": name, "planner": args.planner, "captions": tag, "split": args.split,
             "prompt_version": system.prompt.version, "thinking": thinking, "group": args.group or "any"}
     if args.system == "rag":
@@ -452,7 +460,7 @@ async def main_async(args) -> int:
         pl.DataFrame([asdict(x) for x in scores], infer_schema_length=None).write_parquet(run_dir / "scores.parquet")
     title = (f"{name}, {args.planner} planner, {tag} captions, {args.split} ({args.questions_from.name if args.questions_from else (args.group or 'any') + ' videos'}), "
              f"prompt v{system.prompt.version}, "
-             + (f"top {s.rag.k}, {s.rag.caption_order} order, " if args.system == "rag" else "") + f"thinking {thinking}")
+             + (f"top {s.rag.k}, {s.rag.caption_order} order, " if args.system == "rag" else "") + f"thinking {thinking}" + (", NO reranker" if args.no_rerank else ""))
     md = summary_md(title, M.summarise(scores, h.iou_thresholds), len(questions), failures, answers, h.iou_thresholds, ls)
     if args.system == "agent":
         traces_by_id = {t["id"]: t for t in read_jsonl(run_dir / "traces.jsonl")}  # a crash can leave a question twice
@@ -474,9 +482,11 @@ def main(argv=None) -> int:
     p.add_argument("--split", default="dev")
     p.add_argument("--caption-order", choices=("match", "time"), help="instead of rag.caption_order")
     p.add_argument("--captions-from", type=Path, metavar="RUN", help="reuse this run's search results; no reranker needed")
+    p.add_argument("--no-rerank", action="store_true", help="search without the reranker, e.g. when a local planner fills the GPU; "
+                   "not comparable with runs that had it")
     p.add_argument("--k", type=int, help="captions given to the model, instead of rag.k")
     p.add_argument("--thinking-level", choices=("low", "medium", "high"), help="instead of the planner's own setting")
-    p.add_argument("--prompt-version", type=int, help="another docs/prompts/rag_v<N>.md than the configured one")
+    p.add_argument("--prompt-version", type=int, help="another docs/prompts/rag_v<N>.md or agent_v<N>.md than the configured one")
     p.add_argument("--limit", type=int, help="this many questions, spread over every type and wording")
     p.add_argument("--skip", type=int, default=0, help="with --questions-from: leave out the file's first ones")
     pick = p.add_mutually_exclusive_group()
