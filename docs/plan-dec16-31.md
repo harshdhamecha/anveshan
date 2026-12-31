@@ -103,6 +103,8 @@ right against Gemini's 147, with more events found and more invented.
 **Do:** read 50 failures and sort each into retrieval miss, wrong caption, window off, planner loop or invented answer. Fix the **two biggest** causes on dev only, then rerun dev.
 
 ### Dec 28: Stage 8b, test run + statistics
+**Test run done 2026-12-31** (RAG and the main system on 1,000 questions, budget): decision 0021.
+
 **Learn:** bootstrap CIs and the *paired* bootstrap for agent vs RAG on the same questions; the cost model (API $ vs GPU-hour pricing); p50/p99 latency.
 **Do:** **run the test split once**. Build the results tables with CIs, cost per question, latency and tool calls. Decision 0012 (agent design) and a concept doc `agent-eval-statistics.md`. Make the final Qwen-variant call for 0009 from the end-to-end numbers.
 
