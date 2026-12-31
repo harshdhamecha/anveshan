@@ -30,6 +30,12 @@ models:                           # the two roles of the 2x2 grid (design doc); 
       model: gemini-3.8-flash     # retries, timeout and prices: captioning.gemini (the same model)
       thinking_budget: 0          # as for captions: the lowest setting; it can still think a little, billed as output
       thinking_level: null        # low | medium | high instead of a budget; set only one
+    flash_lite:                   # a cheaper planner to compare; zoom_in stays on captioning.gemini
+      provider: gemini
+      model: gemini-3.5-flash-lite
+      thinking_level: minimal     # its lowest setting; it rejects thinking_budget 0
+      price_input_per_mtok: 0.30  # USD per million tokens (Google's price page, 2026-12-31)
+      price_output_per_mtok: 2.50
     qwen:                         # Qwen3-VL-8B as planner too: one 16 GB GPU serves one model (Stage 5a plan)
       provider: vllm              # sampling: the model's own defaults, as for captions (temperature 0 caused loops)
       model: Qwen/Qwen3-VL-8B-Instruct-FP8
@@ -53,12 +59,34 @@ models:                           # the two roles of the 2x2 grid (design doc); 
       enable_thinking: false
       max_tokens: 1024
       seed: 42
+      strict_yes_no: true         # a yes/no question can only be answered yes or no: it says "not found" instead of "no" (0020)
+      timeout_s: 180
+    gpt_oss:                      # serving/serve.sh gpt-oss-agent (llama.cpp: vLLM runs out of memory with it, decision 0020)
+      provider: llamacpp
+      model: gpt-oss-20b          # the server's --alias
+      base_url: http://localhost:8000/v1
+      sampling: {temperature: 1.0, top_p: 1.0}   # OpenAI's advice for this model
+      reasoning_effort: low       # it can't answer without thinking; low is closest to the other planners, which have it off
+      max_tokens: 4096            # thinking counts
+      seed: 42
+      strict_yes_no: true         # as for gemma4
       timeout_s: 180
     sonnet:                       # through Claude Code (`claude -p`): uses the Claude plan's limits, no API key
       provider: claude_code
       model: claude-sonnet-5-5
       effort: medium
-      concurrency: 4              # each call is its own process
+      concurrency: 4              # each call is its own process; the harness then also runs 4 questions at a time
+      max_input_tokens: 200000    # instead of agent.max_input_tokens: Claude Code reports ~13000 a step where Gemini needs ~2300,
+                                  # so 60000 would end a question after 4 steps. The 8-step limit stays the real one
+      tools_prompt_version: 2     # docs/prompts/claude_tools_v<N>.md: how it calls our tools as the agent's planner
+      timeout_s: 180
+    haiku:                        # as sonnet, for a planner that would be cheap over the API ($0.10 / $0.50 per million tokens)
+      provider: claude_code
+      model: claude-haiku-5-5
+      effort: medium
+      concurrency: 4
+      max_input_tokens: 200000
+      tools_prompt_version: 2
       timeout_s: 180
 
 indexing:
@@ -357,7 +385,7 @@ langsmith:                        # hosted traces of eval runs, beside the full 
   flush_timeout_s: 60
 
 agent:                            # stage 7b: the agent loop (anveshan.agent.loop)
-  prompt_version: 2               # docs/prompts/agent_v<N>.md; v3 and v4 tried, not used
+  prompt_version: 2               # docs/prompts/agent_v<N>.md; v3, v4 and v5 (for Gemma) tried, not used
   tool_sets:                      # --tools: what the planner may call
     captions: [search_events, get_timeline, list_tracks]
     all: [search_events, get_timeline, list_tracks, zoom_in]
