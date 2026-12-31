@@ -3,7 +3,9 @@
 RAG often finds the right moment and still loses the point, because its start and end are off. This primer explains
 why, and designs a tool for it: `find_boundaries`.
 
-- Status: primer 2 for Stage 7b, written before any code. The five decisions at the end were settled on 2026-12-27.
+- Status: written 2026-12-27, before any code. **Built and tested the same day; not used, because it broke almost as many
+  answers as it fixed.** See "What happened". The rest is the plan as we made it.
+- The five decisions at the end were settled on 2026-12-27.
 - Before this: `how-an-agent-loop-works.md`, and "Temporal IoU" in `rag-baseline-and-scoring.md`.
 - Numbers are from the 12 tuning videos and Sonnet's RAG run (`20261227-020807`), unless it says otherwise.
 
@@ -139,6 +141,42 @@ The last two groups show whether it makes things up. Without them, a tool that a
 **Cost:** a zoom call costs about $0.002 to $0.003, and this one should be similar. 190 answers and two ways of showing
 the frames would then be about $1. We'd run 10 first, read them, and measure the price.
 
+## What happened
+
+**First 10 answers, to choose how to show the frames.** The numbered strip fixed 4 of 5 near-misses, the labelled pictures 1.
+The strip was also cheaper ($0.003 a look against $0.008). We took the strip.
+
+**Then all 190.** The good start didn't last:
+
+| Group | Answers | Result |
+|---|---|---|
+| Near-misses | 76 | 16 became correct (the ceiling was 68) |
+| Correct | 43 | 13 became wrong |
+| Wrong moment, range far from the event | 29 | it still "saw" the action in 21 |
+| "Never" questions | 27 | it saw nothing in all 27, as it should |
+
+**Fixed minus broken: 16 − 13 = +3** of 163. That is +1.8 points, with an interval from −3.7 to +8.9: no clear gain.
+
+A fix and a break, both real:
+
+| | Question | Correct | Before | After |
+|---|---|---|---|---|
+| Fix | "When does the cop head up to the second floor?" | 22.9–35.1 s | 28.0–38.0 s, IoU 0.47 | 23.3–34.6 s, IoU **0.93** |
+| Break | "When does the man in white go over to the fish tank to take a look?" | 8.3–14.5 s | 6.0–14.0 s, IoU 0.67 | 6.9–9.6 s, IoU **0.17** |
+
+**Why it breaks answers.** In 7 of the 13 breaks, the tool cut a good answer too short. In the fish tank example it said the
+man looks for two frames and "then steps out of the frame" at 9.6 s, while the correct answer runs to 14.5 s. Three became
+too long, two moved to another moment, and one slipped just under 0.5.
+
+**What we learned:**
+- **Ten items show faults, not a winner.** +4 of 8 became +3 of 163.
+- **Count what breaks.** "16 near-misses fixed" sounds good until you see the 13.
+- **An action in the wrong place is easy to "find".** People walk and stand around in most of our videos, so a look at the
+  wrong moment often shows something that fits the words.
+
+**The decision:** hidden from the agent and from MCP, but still in the repo. Exact times are still the agent's biggest loss
+(94 near-misses in 228 time questions), so the problem is open, not solved.
+
 ## Limits we can't remove
 
 - **People disagree about edges.** Does "leaves the room" start at the first step, or at the door? UCA has one person's
@@ -147,6 +185,8 @@ the frames would then be about $1. We'd run 10 first, read them, and measure the
 - **Very long events.** Over 32 s, frames are more than a second apart. Look at the start and the end separately.
 
 ## Where it goes
+
+This was the plan. Neither step uses it now: C was dropped, and E doesn't have the tool.
 
 | Step | Who decides to use it |
 |---|---|

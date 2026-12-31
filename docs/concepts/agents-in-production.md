@@ -3,7 +3,8 @@
 A loop that works on your laptop is only the start of a real agent. This primer covers the rest: what each part is
 for, what it looks like in Anveshan, and when we build it.
 
-- Status: primer 3 for Stage 7b, written before any code. It is also the starting point for Stages 7c and 9.
+- Status: written 2026-12-27, before any code. Stage 7b is now built, and what we saw is added in "What 7b taught us"
+  (2026-12-30). Still the starting point for Stages 7c and 9.
 - Before this: `how-an-agent-loop-works.md`, `finding-exact-times.md`.
 - LangChain parts were checked in the installed version, 1.7.1.
 
@@ -21,11 +22,11 @@ Every part below is there because of something that goes wrong in that situation
 | # | Part | The problem it solves | When |
 |---|---|---|---|
 | 1 | Goal and measure | "is it good?" has no answer | done (Stage 6, 7a) |
-| 2 | Tools | the LLM can't see the footage | done (5a) + `find_boundaries` in 7b |
-| 3 | Loop and limits | runs forever, costs too much | 7b |
-| 4 | Guardrails | bad input, bad output, tricks | basic in 7b, more in 7c |
-| 5 | Reliability | servers fail | 7b |
-| 6 | Tracing and evaluation | can't see why it failed | 7b |
+| 2 | Tools | the LLM can't see the footage | done (5a). `find_boundaries` built in 7b, not used |
+| 3 | Loop and limits | runs forever, costs too much | done (7b) |
+| 4 | Guardrails | bad input, bad output, tricks | basic ones done (7b), more in 7c |
+| 5 | Reliability | servers fail | done (7b), without a backup model |
+| 6 | Tracing and evaluation | can't see why it failed | done (7b) |
 | 7 | Planning | wanders through a long job | 7c |
 | 8 | Context management | the history gets too long | 7c |
 | 9 | Short-term memory | a crash or a follow-up question loses everything | 7c |
@@ -70,6 +71,24 @@ A **trace** records every step: what was sent, what came back, tokens, cost and 
 Two runs on the same question can take different paths, so you can't debug by running it again.
 
 We score the answer, and also the path: did it ever see the right moment, how many steps did it take, why did it stop?
+
+### What 7b taught us
+
+Each of these really happened:
+
+| Part | What happened | What we did |
+|---|---|---|
+| Limits | one planner reply ran on to 16,384 tokens and cost $0.06, about four normal questions | a cap of 4,096 tokens per reply; real ones need under 500 |
+| Limits | 139 of 357 questions hit the 8-step limit | they still get an answer, and the stop is recorded. 32% of them were right |
+| Guardrails | the answer check refused good evidence: the planner cited `T2+T3`, as our own tool prints joined tracks | the check now splits it. A guardrail can be the bug |
+| Guardrails | tool results printed the video's name, which names the crime | "this video" instead, with a test on every tool's text and errors |
+| Reliability | the network dropped halfway through a run | `--resume` ran only the missing questions, after checking that nothing else had changed |
+| Tracing | zooming didn't help at first. The traces showed why: 20 of 73 looks came back "unclear", many after open questions | we knew what to change, instead of guessing |
+| Tracing | with Sonnet as planner, its tool calls failed inside Claude Code and it guessed. The score looked normal (22 of 40); only its written reasons gave it away | such a step is now asked again. Read traces even when the score looks fine |
+| Evaluation | our questions hardly ever needed a detail that captions miss, so zooming looked useless | a small extra set of such questions: 16 right of 20 with zooming, 7 without |
+
+Prompt injection is only half tested. A test shows that a caption saying "ignore your instructions" stays inside the tool
+message. Whether the model obeys it anyway has not been tested.
 
 ## Stage 7c: long, real footage
 

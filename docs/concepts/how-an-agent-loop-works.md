@@ -3,11 +3,12 @@
 Stage 7b builds the agent. This primer explains what an agent is, using one of our own questions, and lists what
 can go wrong with it.
 
-- Status: primer for Stage 7b, written before any code.
-- Next primers: finding exact times (`find_boundaries`), and agents in production.
+- Status: written 2026-12-27, before any code. Real results added 2026-12-30: "A real trace", "What it really cost" and
+  "What happened". The design and all numbers are in decision 0017.
+- Next primers: `finding-exact-times.md` and `agents-in-production.md`.
 - Before this: `rag-baseline-and-scoring.md` (the system the agent has to beat), `tool-design-for-llms.md`.
-- Tool outputs below are real (dev, Gemini captions, reranker off). **The agent's replies are written by hand**,
-  because the agent doesn't exist yet.
+- Tool outputs below are real (dev, Gemini captions, reranker off). **The agent's replies in the first example
+  are written by hand**, because the agent didn't exist yet. "A real trace" shows the real thing.
 
 ## The words you need
 
@@ -80,6 +81,34 @@ E5  150.0–157.6 s (early)  A person wearing a blue jacket walks away from the 
 IoU with the correct answer is 5.9 / 8 = **0.74**, so it counts as correct. The gain came from using the first
 result to choose the second call, which a fixed script can't do.
 
+## A real trace
+
+The same video, a neighbouring question: **"what happens afyer guy hits robber with rod"** (typo included).
+Correct answer: 140.5–145.5 s (the robber climbs out). RAG got this one wrong. This is what E, the final agent, did:
+
+| Step | The planner asked | What came back (shortened) |
+|---|---|---|
+| 1 | `search_events("hits robber with rod")` | 5 captions, the best at 90–98 s, 108–116 s and 114–122 s. Last in the list: 132–140 s, "repeatedly strikes … with a bat" |
+| 2 | `get_timeline(125, 157.6)` | 12 captions. E12, 138–146 s (early): "climbs up and squeezes through the gap above the metal gate" |
+| 3 | `zoom_in(135, 147, "What does the robber … do after being hit?")` | `Z1: unclear`. Evidence: he is hit with a bat, then climbs over the barrier and flees |
+| 4 | `FinalAnswer(138, 146, evidence E11, E12, Z1)` | |
+
+IoU 5 / 8 = **0.62**, so it counts as correct. It took 4 steps, 29 s and $0.0136.
+
+What to notice:
+- **Step 2 is the agent's advantage.** It picked the *last* fight in the list and read on from there. One search for the
+  question's words finds the hits, not what follows them.
+- **Step 3 wasn't needed, and was asked badly.** `zoom_in` answers yes, no or unclear. An open question gets "unclear",
+  even when the evidence text is useful. We saw this often.
+- **The time is the caption's window**, 138–146 s, not a measured one. Here that was close enough. Often it isn't.
+
+Read it in full, for free:
+
+```bash
+uv run python -m anveshan.eval.show_trace \
+  runs/answers/agent-all/gemini/gemini-3.8-flash/dev/20261228-131023_bb38483 next-0d44d9dc78-hard
+```
+
 ## What is actually sent
 
 A chat model takes a list of messages and returns one. There are four kinds:
@@ -143,7 +172,19 @@ Gemini's price doubles after 2026-12-31, from $0.75 / $3.75 per million tokens (
 | RAG (measured) | $0.0015 | $0.003 |
 | Agent, our example (estimate) | $0.01 | $0.02 |
 
-The first small run will give the real number for the agent.
+### What it really cost
+
+Measured on the 357 check questions, at the price until Dec 31:
+
+| Per question | RAG | D: captions only | E: with `zoom_in` |
+|---|---|---|---|
+| Cost | $0.0015 | $0.0137 | $0.0224 |
+| Tokens sent | 987 | 17,199 | 21,538 |
+| Steps, median | 1 | 6 | 7 |
+| Time, median | 2.4 s | 18.6 s | 34.0 s |
+
+So the estimate of $0.01 was too low, because the agent takes more steps than our 3-step example. The planner, not the
+zooming, is 77% of E's cost.
 
 Three ways to keep it down: short tool results (already done), fewer wasted steps, and a hard limit.
 
@@ -159,8 +200,8 @@ Three ways to keep it down: short tool results (already done), fewer wasted step
 
 We record which reason ended each question. If many hit the limit, the limit or the prompt is wrong.
 
-The token limit in the config is 16,000 "across all steps". Four full steps already pass that, so we have to raise
-it. That's a setting to choose after the first small run.
+The token limit started at 16,000 "across all steps". Four full steps already pass that, so it is now 60,000. In the
+final run no question reached it; 139 of 357 reached the step limit.
 
 ## When a tool fails
 
@@ -197,13 +238,33 @@ Two traps:
 |---|---|---|
 | Bad search | searches the question word for word, then gives up | prompt: describe what would be visible, try other words |
 | Misread result | the right caption is there, and it picks another | clearer tool output, or a better planner |
-| Wrong times | right moment, wrong start or end | `find_boundaries` |
+| Wrong times | right moment, wrong start or end | still open: `find_boundaries` didn't help enough |
 | Stops too early | "not found" after one search | prompt: what to try before refusing |
 | Goes in circles | the same search again and again | the repeated-call check |
 | Talks itself into it | keeps looking until something seems to fit | ask for evidence; watch the "never" questions |
 
 The last one is the agent's own risk. More looking means more chances to find something that seems to match, so the
 "never happens" score can **drop** even when everything else improves.
+
+## What happened
+
+357 questions from videos never used for tuning:
+
+| System | Right |
+|---|---|
+| A: RAG | 126 |
+| B: every caption, one call | 128 |
+| D: agent, captions only | 140 |
+| E: agent with `zoom_in` | 147 |
+
+- **E beats both simple systems, and the gap is clear.** Most of it is on "what happens next": 13 right of 63, against 5
+  for RAG.
+- **It gives up less.** Wrongful "not found" fell from 46% to 17%.
+- **The "never" risk was real for D:** 46 right of 51, against 50 for B. E had 48, the same as RAG.
+- **Wrong times are the biggest failure.** In 94 of 228 time questions E found the right area and missed on the times.
+  Only 9 times did it never see the right moment.
+- **The 8-step limit is hit a lot:** 139 of 357 questions. We haven't tested whether a higher one helps.
+- **Luck matters.** The same system on the same 40 questions got 25 right, then 22.
 
 ## How we'll know it works
 
@@ -214,8 +275,8 @@ The final answers are scored by the same code as RAG. For the agent we also look
 - **Why it stopped.**
 
 **The same question can give a different path each time**, because the planner's replies vary. To know how much,
-we repeat 20 questions twice more, once, when the first good version is ready. That is 40 extra
-questions, about $1 or less until Dec 31 and $2 or less after. Without it, we can't tell a small gain from luck.
+we planned to repeat 20 questions twice. In the end we repeated all 40 development questions once, with D: 25 right,
+then 22. So on 40 questions, a difference of 3 means nothing.
 
 ## Is an agent always better?
 
