@@ -433,18 +433,31 @@ VisionName = Literal["gemini", "qwen"]  # each is a captioning.<name> block: its
 
 
 class PlannerModelSettings(BaseModel):
-    provider: Literal["gemini", "vllm", "claude_code"]
+    provider: Literal["gemini", "vllm", "llamacpp", "claude_code"]
     model: str
     base_url: str | None = None
     thinking_budget: int | None = None
-    thinking_level: Literal["low", "medium", "high"] | None = None
+    thinking_level: Literal["minimal", "low", "medium", "high"] | None = None
     max_tokens: int | None = Field(None, gt=0)  # instead of the caller's cap
-    seed: int | None = None  # vllm only
-    sampling: dict[str, float] = Field(default_factory=dict)  # vllm only: sent with each request; empty: the model's own
+    seed: int | None = None  # local servers (vllm, llamacpp) only
+    sampling: dict[str, float] = Field(default_factory=dict)  # local only: sent with each request; empty: the model's own
+    reasoning_effort: Literal["low", "medium", "high"] | None = None  # llamacpp only: how long gpt-oss thinks
     enable_thinking: bool | None = None  # vllm only: the chat template's switch; None: the template's default
+    strict_yes_no: bool = False  # local only: a yes/no question can only be answered yes or no (answer.asks_yes_no)
     timeout_s: float = Field(180, gt=0)  # not for Gemini: its timeout is captioning.gemini.timeout_s
     effort: Literal["low", "medium", "high"] = "medium"  # claude_code only
     concurrency: int = Field(4, ge=1)  # claude_code only
+    max_input_tokens: int | None = Field(None, gt=0)  # instead of agent.max_input_tokens
+    agent_prompt_version: int | None = Field(None, ge=1)  # instead of agent.prompt_version
+    tools_prompt_version: int | None = None  # claude_code only: docs/prompts/claude_tools_v<N>.md, to plan for the agent
+    price_input_per_mtok: float | None = Field(None, ge=0)  # gemini only, for another model than captioning.gemini's
+    price_output_per_mtok: float | None = Field(None, ge=0)
+
+    @model_validator(mode="after")
+    def _both_prices(self) -> "PlannerModelSettings":
+        if (self.price_input_per_mtok is None) != (self.price_output_per_mtok is None):
+            raise ValueError(f"planner {self.model}: set both prices or neither")
+        return self
 
     @model_validator(mode="after")
     def _one_thinking_knob(self) -> "PlannerModelSettings":
@@ -454,8 +467,8 @@ class PlannerModelSettings(BaseModel):
 
     @model_validator(mode="after")
     def _url(self) -> "PlannerModelSettings":
-        if self.provider == "vllm" and not self.base_url:
-            raise ValueError(f"planner {self.model}: provider vllm needs base_url")
+        if self.provider in ("vllm", "llamacpp") and not self.base_url:
+            raise ValueError(f"planner {self.model}: provider {self.provider} needs base_url")
         return self
 
 
