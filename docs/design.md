@@ -227,7 +227,7 @@ videos never used for tuning, with Gemini 3.8 Flash as planner:
 - Different from the plan below: LangChain's loop with our own limits, 60,000 input tokens per question, no `confidence`
   field, evidence cited as handles (E2, Z1), and no rule to zoom before calling something an anomaly. The local planner is
   Gemma 4 12B (0020) and comes in Stage 7c.
-- Test-split results come in Stage 8.
+- Test split (1,000 questions, 50 videos): RAG 338 right, the main system 412, +7.4 points [+4.2, +10.8]. Decision 0021.
 
 The original plan:
 

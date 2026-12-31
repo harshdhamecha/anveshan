@@ -69,7 +69,8 @@ moved the total by 3, so differences of that size on the 40 mean nothing.
   details and 21 of 40, but looked at the whole picture in 56 of 67 looks. **Quote 16 of 20 for the final E, not 18.**
 - C (`rag_timed`) dropped. `find_boundaries` is built but hidden from the agent and MCP: 16 fixed, 13 broken alone.
 - The check questions are used up: totals only, don't read single answers, don't tune on them.
-- Never touch the test split.
+- Test was run on 2026-12-31 (decision 0021). Don't tune on it, and never run the 40 held-out videos in
+  `eval/agent_test1000_v1.json`: the user keeps them for their own final testing.
 
 ## Part F (done 2026-12-30; this was the plan)
 
@@ -98,8 +99,8 @@ To check first:
 
 ## Watch out
 
-- **Gemini's price doubles after 2026-12-31** ($0.75 / $3.75 to $1.50 / $7.50 per million tokens). Then update
-  `captioning.gemini.price_*_per_mtok` and the Gemini figures in `eval.harness.usd_per_question`, or every cost is reported at half.
+- **Gemini's price doubles after 2026-12-31** ($0.75 / $3.75 to $1.50 / $7.50 per million tokens). Done on 2026-12-31:
+  the config holds the new prices.
 - A running Anveshan MCP server needs a restart to pick up the current tools.
 - **Never run the database tests in two processes at once:** they share the `anveshan_test` database and delete each other's rows.
 - LangSmith: only D and E on the 40 are sent until January; use `--no-langsmith` for everything else. Never pay for it.
