@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -67,11 +68,25 @@ def answer_schema() -> dict:
                            for k, v in s["properties"].items()}}
 
 
-def strict_answer_schema(max_evidence: int = 10) -> dict:
+YES_NO = re.compile(r"\W*(did|do|does|was|were|is|are|has|have|had|can|could|any\w*)\b", re.IGNORECASE)
+
+
+def asks_yes_no(question: str) -> bool:
+    """From the first word only: "did", "was there", "anything bad happen". A misspelled first word counts as no, so the
+    question keeps every kind of answer."""
+    return YES_NO.match(question) is not None
+
+
+def held_to(field: str, schema: dict) -> dict:
+    """The part of a request that makes the server write this JSON: each server has its own name for it."""
+    return {field: {"json": schema} if field == "structured_outputs" else schema}
+
+
+def strict_answer_schema(max_evidence: int = 10, yes_no_only: bool = False) -> dict:
     """The same format with one variant per kind, each with only its own fields, and evidence held to handles.
 
     For models that break the format rules when left to follow them (Qwen3-VL-8B: 83% of tuning answers).
-    It limits the form only: every valid Answer still fits.
+    It limits the form only: every valid Answer still fits. `yes_no_only` does more: "yes" or "no" is all it can say.
     """
     def variant(kind: str, extra: dict) -> dict:
         props = {"reason": {"type": "string"},
@@ -80,6 +95,9 @@ def strict_answer_schema(max_evidence: int = 10) -> dict:
                  "kind": {"const": kind}, **extra}
         return {"type": "object", "additionalProperties": False, "required": list(props), "properties": props}
 
+    yes_no = variant("yes_no", {"value": {"enum": ["yes", "no"]}})
+    if yes_no_only:
+        return yes_no
     return {"anyOf": [variant("time", {"start_s": {"type": "number"}, "end_s": {"type": "number"}}),
-                      variant("yes_no", {"value": {"enum": ["yes", "no"]}}),
+                      yes_no,
                       variant("not_found", {})]}

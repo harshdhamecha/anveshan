@@ -54,7 +54,7 @@ class Run:
             return "step_limit"
         if not self.steps:
             return None
-        last = max(i for i, m in enumerate(messages) if isinstance(m, AIMessage))
+        last = max((i for i, m in enumerate(messages) if isinstance(m, AIMessage)), default=-1)  # none: an empty first reply
         new = sum(len(str(m.content)) for m in messages[last + 1:]) // CHARS_PER_TOKEN
         following = self.steps[-1]["tokens_in"] + self.steps[-1]["tokens_out"] + new
         if sum(x["tokens_in"] for x in self.steps) + following > self.cfg.max_input_tokens:

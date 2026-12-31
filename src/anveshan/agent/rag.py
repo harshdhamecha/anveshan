@@ -15,7 +15,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from anveshan.agent.answer import Answer, InvalidAnswer, parse_answer
-from anveshan.agent.models import planner_cost_usd, structured
+from anveshan.agent.models import only_yes_no, planner_cost_usd, structured
 from anveshan.tools.context import ToolContext
 from anveshan.tools.errors import InfraError, infra_exceptions
 from anveshan.tools.prompts import SystemUserPrompt, load_system_user
@@ -53,7 +53,12 @@ class Rag:
         self.prompt = prompt or load_system_user("rag", s.rag.prompt_version)
         if ("best match first" in self.prompt.system) == (s.rag.caption_order == "time"):
             raise ValueError(f"the prompt describes another caption order than rag.caption_order: {s.rag.caption_order}")
-        self.llm = structured(s, planner, llm)
+        self._hold_to_format(llm)
+
+    def _hold_to_format(self, llm: BaseChatModel) -> None:
+        self.llm = structured(self.s, self.planner, llm)
+        strict = self.s.models.planner[self.planner].strict_yes_no
+        self.yes_no_llm = structured(self.s, self.planner, llm, yes_no_only=True) if strict else None
 
     def caption_lines(self, hits: list[SearchHitOut]) -> list[str]:
         by_time = self.s.rag.caption_order == "time"
@@ -93,10 +98,10 @@ class Rag:
         msgs = self.messages(question, hits, duration)
         trace = {"question": question, "hits": dumped, "search_latency_s": round(time.perf_counter() - t0, 3),
                  "messages": [{"role": m.type, "text": m.content} for m in msgs], "calls": calls}
-        answer = None
+        answer, llm = None, self.yes_no_llm if only_yes_no(self.s, self.planner, question) else self.llm
         for _ in range(ATTEMPTS):
             t1 = time.perf_counter()
-            out = await self.llm.ainvoke(msgs)
+            out = await llm.ainvoke(msgs)
             raw: AIMessage = out["raw"]
             usage = raw.usage_metadata or {}
             tin, tout = usage.get("input_tokens", 0), usage.get("output_tokens", 0)

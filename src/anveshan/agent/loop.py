@@ -23,7 +23,7 @@ from pydantic import ConfigDict, Field
 
 from anveshan.agent.answer import Answer
 from anveshan.agent.middleware import PlannerGuard, Run, ToolGuard
-from anveshan.agent.models import planner_cost_usd
+from anveshan.agent.models import only_yes_no, planner_cost_usd
 from anveshan.agent.rag import Outcome, llm_exceptions
 from anveshan.tools.context import ToolContext
 from anveshan.tools.errors import InfraError
@@ -51,9 +51,11 @@ class FinalAnswer(Answer):
 class Agent:
     def __init__(self, s, planner: str, llm: BaseChatModel, tool_set: str):
         self.s, self.cfg, self.planner, self.llm, self.tool_set = s, s.agent, planner, llm, tool_set
+        if own := s.models.planner[planner].max_input_tokens:
+            self.cfg = s.agent.model_copy(update={"max_input_tokens": own})
         self.tools = tuple(s.agent.tool_sets[tool_set])
         self.schemas = tool_schemas(s, surface="agent", scoped=True, names=self.tools)
-        p = load_system_user("agent", s.agent.prompt_version)
+        p = load_system_user("agent", s.models.planner[planner].agent_prompt_version or s.agent.prompt_version)
         self.prompt = replace(p, system=only_for(p.system, set(self.tools)))
 
     def sent_with_every_step(self) -> dict:
@@ -70,14 +72,14 @@ class Agent:
         user = self.prompt.user.format(duration=t(duration), question=question)
         try:
             async with asyncio.timeout(self.cfg.timeout_s):
-                await self._graph(run).ainvoke({"messages": [HumanMessage(user)]})
+                await self._graph(run, question).ainvoke({"messages": [HumanMessage(user)]})
         except (InfraError, TimeoutError, *llm_exceptions()) as e:
             err = e if isinstance(e, InfraError) else InfraError(f"{type(e).__name__}: {e}")
             err.cost_usd = run.planner_cost + run.vision_cost  # calls before the failure were paid for
             raise err from (None if err is e else e)
         return Outcome(run.answer, self._trace(question, user, run, time.perf_counter() - t0))
 
-    def _graph(self, run: Run):
+    def _graph(self, run: Run, question: str):
         def tool(schema: dict) -> StructuredTool:
             f = schema["function"]
 
@@ -86,7 +88,8 @@ class Agent:
 
             return StructuredTool(name=f["name"], description=f["description"], args_schema=f["parameters"], coroutine=call)
 
-        return create_agent(self.llm, [tool(x) for x in self.schemas], system_prompt=self.prompt.system,
+        llm = self.llm.model_copy(update={"yes_no_only": True}) if only_yes_no(self.s, self.planner, question) else self.llm
+        return create_agent(llm, [tool(x) for x in self.schemas], system_prompt=self.prompt.system,
                             middleware=[PlannerGuard(run, FinalAnswer.__name__), ToolGuard(run)],
                             response_format=ToolStrategy(FinalAnswer))
 

@@ -11,7 +11,6 @@ import asyncio
 
 from langchain_core.language_models import BaseChatModel
 
-from anveshan.agent.models import structured
 from anveshan.agent.rag import Rag
 from anveshan.tools.context import ToolContext
 from anveshan.tools.prompts import load_system_user
@@ -27,7 +26,7 @@ class AllCaptions(Rag):
     def __init__(self, s, planner: str, llm: BaseChatModel):
         self.s, self.planner = s, planner
         self.prompt = load_system_user("all_captions", s.all_captions.prompt_version)
-        self.llm = structured(s, planner, llm)
+        self._hold_to_format(llm)
 
     async def _captions(self, question: str, ctx: ToolContext) -> list[TimelineEvent]:
         v = ctx.video(None)
