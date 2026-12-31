@@ -112,7 +112,8 @@ def ask(model, ctx, question="when guy knocks shelvs"):
 def test_a_good_answer(ctx):
     out = ask(FakeModel(reply()), ctx)
     assert (out.answer.start_s, out.trace["retries"], out.trace["tokens_in"]) == (18, 0, 1000)
-    assert out.trace["cost_usd"] == pytest.approx((1000 * 0.75 + 100 * 3.75) / 1e6)
+    g = S.captioning.gemini
+    assert out.trace["cost_usd"] == pytest.approx((1000 * g.price_input_per_mtok + 100 * g.price_output_per_mtok) / 1e6)
 
 
 def test_one_retry_says_what_was_wrong(ctx):
@@ -339,6 +340,21 @@ def test_a_thinking_level_replaces_the_budget(monkeypatch):
     assert S.models.planner["gemini"].thinking_budget == 0  # the settings themselves are untouched
     with pytest.raises(ValueError, match="only one"):
         type(S.models.planner["gemini"])(provider="gemini", model="m", thinking_budget=0, thinking_level="low")
+
+
+def test_a_thinking_level_sets_the_reasoning_effort_of_llama_cpp():
+    from anveshan.agent.models import _extras
+
+    s = H.with_thinking(S, "gpt_oss", "medium")
+    assert _extras(s.models.planner["gpt_oss"])["reasoning_effort"] == "medium"
+    assert _extras(S.models.planner["gpt_oss"])["reasoning_effort"] == "low"
+    with pytest.raises(SystemExit, match="not sonnet"):
+        H.with_thinking(S, "sonnet", "high")
+
+
+def test_the_main_planner_must_exist():
+    with pytest.raises(ValueError, match="main_planner"):
+        type(S.models)(planner=S.models.planner, main_planner="nobody")
 
 
 def test_the_local_planner_is_free_and_survives_a_cut_off_reply(ctx):

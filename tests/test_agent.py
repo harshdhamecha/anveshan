@@ -7,7 +7,7 @@ from collections import Counter
 
 import pytest
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableLambda
 from pydantic import Field
 
@@ -503,7 +503,7 @@ def local(monkeypatch, *replies):
     sent, left = [], iter(replies)
 
     async def reply(self, messages, stop=None, run_manager=None, **kw):
-        sent.append(kw)
+        sent.append({**kw, "messages": messages})
         r = next(left)
         m = AIMessage(r, id="1") if isinstance(r, str) else AIMessage("", id="1", tool_calls=[
             {"name": r[0], "args": r[1], "id": "c", "type": "tool_call"}])
@@ -571,3 +571,19 @@ def test_the_agent_holds_gemmas_yes_no_questions_to_yes_or_no(conn, monkeypatch)
         asyncio.run(agent(question, ToolContext(S_, conn, "dev", "gemini", "vidA", EMB)))
         assert ("anyOf" not in sent[1]["extra_body"]["structured_outputs"]["json"]) == only
         assert not agent.llm.yes_no_only
+
+
+def test_the_format_is_described_only_when_the_answer_is_asked_for(monkeypatch):
+    from anveshan.agent.answer import described_format
+    from anveshan.agent.models import make_planner
+
+    assert '"not_found"' in described_format() and "start, in seconds from the start of the video" in described_format()
+    only = described_format(yes_no_only=True)
+    assert '"yes_no"' in only and "not_found" not in only and "start_s" not in only
+    for planner, told in (("gpt_oss", True), ("gemma4", False)):
+        _, sent = local(monkeypatch, "I am done.", GOOD)
+        llm = make_planner(S_, planner, max_tokens=4096)
+        tools = [{"type": "function", "function": {"name": n, "parameters": {}}} for n in ("list_tracks", "FinalAnswer")]
+        asyncio.run(llm.ainvoke([SystemMessage("Investigate."), HumanMessage("when?")], tools=tools))
+        systems = [str(s["messages"][0]) for s in sent]
+        assert ["# Response Formats" in x for x in systems] == [False, told]
