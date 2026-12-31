@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-30 (RAG and scoring settled 2026-12-26, the final agent 2026-12-29)
 - **Status:** Accepted and applied: `src/anveshan/agent/`, `agent:` in `configs/default.yaml`,
-  `docs/prompts/agent_v2.md`, `docs/prompts/tools_v4.md`. Measured on dev only; the test split is untouched.
+  `docs/prompts/agent_v2.md`, `docs/prompts/tools_v4.md`. The results here are on dev; the test results are in 0021.
   Sonnet as the agent's planner was measured on all dev questions: no gain in total, and it
   invents more events. Gemini stays the main planner (decided 2026-12-30).
 - **Build prompts:** `docs/prompts/stage7a-rag-prompt.md`, `docs/prompts/stage7b-agent-prompt.md`.
@@ -222,8 +222,8 @@ Of E's cost, 77% is the planner and 23% the zooms.
 
 - `--system agent` runs E unless told otherwise. `find_boundaries` stays on the registry's `trial` surface.
 - The next thing to work on is times, not search. It should be tested on the tuning videos only.
-- From January 1, update `captioning.gemini.price_*_per_mtok` and `eval.harness.usd_per_question`, or every cost is
-  reported at half.
+- `captioning.gemini.price_*_per_mtok` and `eval.harness.usd_per_question` hold the prices from January 1, 2027 (changed on
+  2026-12-31). Runs before that were billed, and reported, at half.
 - Stage 7c adds planning, context handling, memory and the local planner (0020).
 
 ## Runs

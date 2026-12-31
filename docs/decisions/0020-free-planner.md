@@ -222,7 +222,35 @@ Thinking level "minimal": the model rejects `thinking_budget: 0`. No thinking to
 
 **Gemini 3.8 Flash stays the main planner.** GPT-6 Luna (needs an OpenAI key) and DeepSeek were not run.
 
+## gpt-oss-20b again: more thinking, and the format described (2026-12-31): not adopted
+
+Agent, captions only, yes/no rule, the 260 tuning questions, $0. One change at a time. Bar: clearly beat Gemma's 102.
+
+| gpt-oss-20b | Right | find/next (180) | One-word reasons | Hit the step limit | Tokens out |
+|---|---|---|---|---|---|
+| Low thinking (2026-12-30) | 93 | 32 | 91 | 56 | 629 |
+| Medium thinking (259 answered) | 91 | 35 | 99 | 149 | 1,710 |
+| Low, format described | 87 | 28 | 0 | 64 | 627 |
+| Medium, format described (259 answered) | 88 | 27 | 0 | 149 | 1,848 |
+| Gemma with the rule, for comparison | 102 | 42 | 4 | 199 | 431 |
+
+- **We enforced the answer format without telling the model about it** (`json_schema` in llama.cpp only limits what it can write).
+  A third of its answers had "time" or "not_found" as the reason, and 10 to 12 time questions got a yes or no. `describe_format`
+  adds the format to the system message of the final request. The answers became readable; the score did not rise: -2.3 points at low thinking
+  [-6.3, +0.7].
+- **Medium thinking doesn't help either:** -0.4 [-4.3, +3.2] without the description, +0.4 [-4.1, +4.3] with it.
+- Best guess at the weakness: choosing the moment, not finding it. At low thinking with the description, its results contained
+  the right moment for 165 of 180 time questions, and for 97 a single caption's window would have been correct. It got 28 right.
+- Medium with the description against Gemma with the rule: -5.0 [-10.0, -0.4].
+- One question failed in each medium run: llama.cpp's chat template rejected a message (error 500).
+- These runs sent 2 questions at a time (the server's slots) instead of 8, so their times can't be compared with the first run's.
+- Not tried: high thinking, a prompt of its own.
+
 ## Runs
+
+gpt-oss-20b, second round: under `runs/answers/agent-captions/gpt_oss/gemini-3.8-flash/dev/` `20261231-120700_fe6fee2` (medium),
+`20261231-123512_fe6fee2` (8 questions, trial), `20261231-123537_fe6fee2` (low, described), `20261231-124656_fe6fee2` (medium,
+described).
 
 Flash-Lite: under `runs/answers/agent-all/flash_lite/gemini-3.8-flash/dev/` `20261231-113615_639ea50` (failed: thinking budget 0),
 `20261231-113642_639ea50` (4 questions, trial), `20261231-113721_639ea50`, `20261231-113726_639ea50`, `20261231-114011_639ea50`
