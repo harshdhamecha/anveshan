@@ -24,6 +24,7 @@ models:                           # the two roles of the 2x2 grid (design doc); 
   vision:                         # captions footage (Stage 2) and answers zoom_in. Each name is a captioning.<name>
     - gemini                      # block (model, tag, server): the vision role fixes both the caption set searched
     - qwen                        # and the zoom model, so the two can never be mixed
+  main_planner: gemini            # the planner used unless another is named (decision 0020)
   planner:                        # LLM that drives the agent loop and the RAG baseline (Stage 7 extends this)
     gemini:
       provider: gemini
@@ -68,6 +69,8 @@ models:                           # the two roles of the 2x2 grid (design doc); 
       sampling: {temperature: 1.0, top_p: 1.0}   # OpenAI's advice for this model
       reasoning_effort: low       # it can't answer without thinking; low is closest to the other planners, which have it off
       max_tokens: 4096            # thinking counts
+      describe_format: true       # without it a third of its answers had reasons like "time" or "not_found" (0020)
+      concurrency: 2              # the server's -np: more questions would wait in line while their time runs out
       seed: 42
       strict_yes_no: true         # as for gemma4
       timeout_s: 180
@@ -186,8 +189,8 @@ captioning:                       # stage 2: one VLM call per window -> structur
     max_retries: 5                # on 429 / 5xx, exponential backoff with jitter
     backoff_base_s: 2.0
     timeout_s: 120
-    price_input_per_mtok: 0.75    # USD per million input tokens (paid tier, 2026-12-11)
-    price_output_per_mtok: 3.75   # USD per million output tokens; thinking tokens are counted as output
+    price_input_per_mtok: 1.50    # USD per million input tokens (paid tier, from 2027-01-01; runs until 2026-12-31 paid half)
+    price_output_per_mtok: 7.50   # USD per million output tokens; thinking tokens are counted as output
     cost_confirm_usd: 2.0         # runs estimated above this need --yes
 
 judge:                            # caption judge (anveshan.eval.judge): does a set of captions describe a UCA sentence?
@@ -617,13 +620,14 @@ eval:
   harness:                        # stage 7a: anveshan.eval.harness, scores RAG and the agent on the question set
     questions:
       dev: eval/questions_dev_v6.json
+      test: eval/questions_test_v3.json     # only with --split test; run once, in Stage 8
     groups: eval/dev_tuning_split_v1.json   # dev videos to tune on (12) and to confirm on (20); made for Stage 3c
     iou_thresholds: [0.3, 0.5, 0.7]
     main_iou: 0.5                 # a time answer is "correct" from here
     concurrency: 8                # questions at a time; each has its own database connection
     n_boot: 2000                  # paired bootstrap over videos (anveshan.eval.compare_runs)
     seed: 42
-    usd_per_question: {rag: 0.002, all_captions: 0.002, agent-captions: 0.0145, agent-all: 0.022}   # estimate for the cost guard
+    usd_per_question: {rag: 0.004, all_captions: 0.004, agent-captions: 0.029, agent-all: 0.047}   # estimate for the cost guard, at 2027 prices
     cost_confirm_usd: 2.0         # runs estimated above this need --yes
     max_run_usd: 3.0              # real cost: past this no new question starts (--resume continues the run)
   boundary_eval:                  # stage 7b: anveshan.eval.boundary_eval, find_boundaries alone on saved answers
@@ -632,7 +636,7 @@ eval:
     answers_from: runs/answers/rag/sonnet/gemini-3.8-flash/dev/20261227-020807_b97a33a   # Sonnet's RAG, tuning videos
     first_n: {near: 5, correct: 2, wrong: 1, never: 2}   # the first look at both frame styles
     never_span_s: 26.0            # "never" questions: a random range this long (the median range of the others)
-    usd_per_item: {strip: 0.0065, labelled: 0.015}   # measured on the first 10; estimate for the cost guard (eval.harness.cost_confirm_usd)
+    usd_per_item: {strip: 0.013, labelled: 0.03}   # measured on the first 10, at 2027 prices; estimate for the cost guard (eval.harness.cost_confirm_usd)
     concurrency: 16               # items at a time; almost all of the time is waiting for Gemini
   retrieval_experiments:          # stage 4 follow-ups: anveshan.eval.retrieval_experiments (decisions 0012, 0015)
     text_variants:                # embedded-text templates compared (fields: who, action, where, objects, scene)
