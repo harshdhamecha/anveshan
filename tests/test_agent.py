@@ -399,3 +399,175 @@ def test_a_question_file_can_bring_its_own_questions(tmp_path):
     path.write_text(json.dumps({"questions": [{**own[0], "split": "test"}]}))
     with pytest.raises(SystemExit, match="only runs on dev"):
         from_file([], path)
+
+
+# ---------------------------------------------------------------- Claude Code as the agent's planner
+
+
+def claude(monkeypatch, *replies, tried=((),)):
+    """A ClaudeCode planner whose process gives these structured outputs, and what each call was sent. `tried`: the tools
+    it called itself before each reply."""
+    from anveshan.agent import claude_code as C
+    from anveshan.agent.models import make_planner
+
+    sent = []
+
+    async def run(*args, stdin="", timeout_s):
+        sent.append({"system": args[args.index("--system-prompt") + 1], "user": stdin,
+                     "schema": json.loads(args[args.index("--json-schema") + 1]), "tools": args[args.index("--tools") + 1]})
+        out = replies[min(len(sent), len(replies)) - 1]
+        first = [{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": n, "input": {}}]}}
+                 for n in (*tried[min(len(sent), len(tried)) - 1], "StructuredOutput")]
+        body = {"type": "result", "structured_output": out, "modelUsage": {S_.models.planner["sonnet"].model: {}}, "stop_reason": "tool_use",
+                "usage": {"input_tokens": 100, "output_tokens": 10}}
+        body = body if out else body | {"subtype": "error_max_structured_output_retries", "is_error": True}
+        return 0, "\n".join(json.dumps(x) for x in [*first, body]), ""
+
+    monkeypatch.setattr(C, "_run", run)
+    return make_planner(S_, "sonnet", max_tokens=1), sent
+
+
+def as_call(step):
+    return {"call": {"tool": step[0], "args": step[1]}}
+
+
+def ask_claude(conn, llm):  # noqa: F811
+    ctx = ToolContext(S_, conn, "dev", "gemini", "vidA", embedder=EMB["fake-a"])
+    return asyncio.run(Agent(S_, "sonnet", llm, "captions")("who opens the door", ctx))
+
+
+def test_claude_code_calls_our_tools_and_answers(conn, monkeypatch):  # noqa: F811
+    llm, sent = claude(monkeypatch, as_call(SEARCH), as_call(final()))
+    out = ask_claude(conn, llm)
+    assert out.answer.kind == "time" and out.trace["stop_reason"] == "answered" and out.trace["cost_usd"] == 0
+    assert [c["name"] for s in out.trace["steps"] for c in s["calls"]] == ["search_events", "FinalAnswer"]
+    first, second = sent
+    assert first["tools"] == "" and "who opens the door" in first["user"]
+    names = [v["properties"]["tool"]["const"] for v in first["schema"]["properties"]["call"]["anyOf"]]
+    assert sorted(names) == sorted([*CAPTIONS, "FinalAnswer"]) and all(f"{n}: " in first["system"] for n in names)
+    assert "zoom_in" not in json.dumps(first) and "vidA" not in json.dumps(sent) and "{tools}" not in first["system"]
+    result = out.trace["steps"][0]["results"][0]["text"]
+    assert result in second["user"] and result not in second["system"]
+    assert second["user"].index('"tool": "search_events"') < second["user"].index(result)
+
+
+def test_claude_code_is_forced_to_answer_on_the_last_step(conn, monkeypatch):  # noqa: F811
+    steps = [as_call(("get_timeline", {"from_s": 0, "to_s": 10 + i})) for i in range(S_.agent.max_steps - 1)]
+    llm, sent = claude(monkeypatch, *steps, as_call(NOT_FOUND))
+    out = ask_claude(conn, llm)
+    assert out.trace["stop_reason"] == "step_limit" and len(sent) == S_.agent.max_steps
+    assert [v["properties"]["tool"]["const"] for v in sent[-1]["schema"]["properties"]["call"]["anyOf"]] == ["FinalAnswer"]
+    assert LAST_STEP in sent[-1]["user"]
+
+
+def test_claude_code_without_a_usable_reply_is_an_invalid_answer(conn, monkeypatch):  # noqa: F811
+    llm, sent = claude(monkeypatch, None)
+    out = ask_claude(conn, llm)
+    assert out.answer is None and out.trace["stop_reason"] == "invalid" and len(sent) == 2
+
+
+def test_a_planner_can_have_its_own_token_limit(monkeypatch):
+    llm, _ = claude(monkeypatch, None)
+    assert Agent(S_, "sonnet", llm, "captions").cfg.max_input_tokens == S_.models.planner["sonnet"].max_input_tokens
+    assert Agent(S_, "gemini", llm, "captions").cfg == S_.agent
+
+
+def test_a_guess_after_a_failed_direct_call_is_not_an_answer(conn, monkeypatch):  # noqa: F811
+    llm, sent = claude(monkeypatch, as_call(NOT_FOUND), as_call(NOT_FOUND), tried=(("list_tracks",), ()))
+    assert ask_claude(conn, llm).answer.kind == "not_found" and len(sent) == 2  # asked again
+    llm, sent = claude(monkeypatch, as_call(NOT_FOUND), tried=(("list_tracks", "FinalAnswer"),))
+    with pytest.raises(InfraError, match="gave up on them"):
+        ask_claude(conn, llm)
+    llm, sent = claude(monkeypatch, as_call(SEARCH), as_call(NOT_FOUND), tried=(("search_events",), ("FinalAnswer",)))
+    out = ask_claude(conn, llm)  # the same call, sent the right way after all
+    assert [c["name"] for s in out.trace["steps"] for c in s["calls"]] == ["search_events", "FinalAnswer"] and len(sent) == 2
+
+
+@pytest.mark.parametrize("name", ["qwen35", "gemma4"])
+def test_a_local_planner_sends_its_settings_with_the_tools_too(name):
+    from anveshan.agent.models import make_planner
+
+    llm = make_planner(S_, name, max_tokens=4096)
+    sent = llm._get_request_payload("q", **llm.bind_tools(Agent(S_, name, llm, "captions").schemas, tool_choice="any").kwargs)
+    assert sent["extra_body"] == {**S_.models.planner[name].sampling, "chat_template_kwargs": {"enable_thinking": False}}
+    assert len(sent["tools"]) == 3 and sent["tool_choice"] == "required"
+
+
+def local(monkeypatch, *replies):
+    """Gemma's planner whose server gives these replies, with its tools bound as the loop does, and what was sent."""
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    from langchain_openai import ChatOpenAI
+
+    from anveshan.agent.models import make_planner
+
+    sent, left = [], iter(replies)
+
+    async def reply(self, messages, stop=None, run_manager=None, **kw):
+        sent.append(kw)
+        r = next(left)
+        m = AIMessage(r, id="1") if isinstance(r, str) else AIMessage("", id="1", tool_calls=[
+            {"name": r[0], "args": r[1], "id": "c", "type": "tool_call"}])
+        m.usage_metadata = {"input_tokens": 10, "output_tokens": 1, "total_tokens": 11}
+        return ChatResult(generations=[ChatGeneration(message=m)])
+
+    monkeypatch.setattr(ChatOpenAI, "_agenerate", reply)
+    llm = make_planner(S_, "gemma4", max_tokens=4096)
+    schemas = [*Agent(S_, "gemma4", llm, "captions").schemas, loop.FinalAnswer]
+    return (lambda only_answer=False: asyncio.run(llm.bind_tools(schemas[-1:] if only_answer else schemas, tool_choice="any").ainvoke("q"))), sent
+
+
+GOOD = json.dumps(NOT_FOUND[1])
+
+
+@pytest.mark.parametrize("text,calls", [(GOOD, [NOT_FOUND[1]]), ('{"reason": "cut', [])])
+def test_a_local_planners_last_answer_is_held_to_the_format(monkeypatch, text, calls):
+    ask, sent = local(monkeypatch, text)
+    assert [c["args"] for c in ask(only_answer=True).tool_calls] == calls
+    assert len(sent) == 1 and "tools" not in sent[0] and "tool_choice" not in sent[0]
+    assert len(sent[0]["extra_body"]["structured_outputs"]["json"]["anyOf"]) == 3
+    assert sent[0]["extra_body"]["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+@pytest.mark.parametrize("first", [("FinalAnswer", {"kind": "yes_no", "start_s": 0}), "It never happens."])
+def test_a_local_planners_own_answer_is_written_again_in_the_format(monkeypatch, first):
+    ask, sent = local(monkeypatch, first, GOOD)
+    out = ask()
+    assert [c["args"] for c in out.tool_calls] == [NOT_FOUND[1]] and out.usage_metadata["input_tokens"] == 20
+    assert "tools" in sent[0] and "tools" not in sent[1]
+
+
+def test_a_local_planners_tool_call_is_left_alone(monkeypatch):
+    ask, sent = local(monkeypatch, ("search_events", {"query": "a man"}))
+    assert ask().tool_calls[0]["name"] == "search_events" and len(sent) == 1
+
+
+def test_llama_cpp_gets_its_own_format_field_and_the_earlier_thoughts():
+    from anveshan.agent.models import _extras, _format_field, make_planner
+
+    llm, p = make_planner(S_, "gpt_oss", max_tokens=4096), S_.models.planner["gpt_oss"]
+    assert _format_field(p) == llm.format_field == "json_schema" and _extras(p)["reasoning_effort"] == p.reasoning_effort
+    call = {"id": "c", "type": "function", "function": {"name": "list_tracks", "arguments": "{}"}}
+    message = {"role": "assistant", "content": None, "reasoning_content": "who is there?", "tool_calls": [call]}
+    out = llm._create_chat_result({"model": "m", "choices": [{"message": message, "finish_reason": "tool_calls"}]})
+    sent = llm._get_request_payload([HumanMessage("q"), out.generations[0].message, ToolMessage("T1", tool_call_id="c")])
+    assert [m.get("reasoning_content") for m in sent["messages"]] == [None, "who is there?", None]
+
+
+def test_a_planner_can_have_its_own_agent_prompt():
+    llm, planners = Planner(script=[]), S_.models.planner
+    own = planners | {"gemma4": planners["gemma4"].model_copy(update={"agent_prompt_version": 5})}
+    s = S_.model_copy(update={"models": S_.models.model_copy(update={"planner": own})})
+    assert Agent(s, "gemini", llm, "captions").prompt.version == S_.agent.prompt_version
+    p = Agent(s, "gemma4", llm, "captions").prompt
+    assert p.version == 5 and "When to stop" in p.system and "zoom_in" not in p.system
+
+
+def test_the_agent_holds_gemmas_yes_no_questions_to_yes_or_no(conn, monkeypatch):  # noqa: F811
+    from anveshan.agent.models import make_planner
+
+    for question, only in (("Did he run?", True), ("When did he run?", False)):
+        _, sent = local(monkeypatch, "I am done.", GOOD)
+        agent = Agent(S_, "gemma4", make_planner(S_, "gemma4", max_tokens=4096), "captions")
+        asyncio.run(agent(question, ToolContext(S_, conn, "dev", "gemini", "vidA", EMB)))
+        assert ("anyOf" not in sent[1]["extra_body"]["structured_outputs"]["json"]) == only
+        assert not agent.llm.yes_no_only

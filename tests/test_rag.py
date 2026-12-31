@@ -436,3 +436,49 @@ def test_claude_code_failures_are_infra_errors():
         llm.read(1, json.dumps({"is_error": True, "result": "usage limit reached"}), "")
     with pytest.raises(ModelUnavailable, match="expected only"):
         llm.read(0, json.dumps({"modelUsage": {"claude-other": {}}, "structured_output": {}}), "")
+
+
+def test_only_gemmas_yes_no_questions_must_get_yes_or_no(ctx):
+    from anveshan.agent.answer import asks_yes_no, strict_answer_schema
+    from anveshan.agent.models import only_yes_no
+
+    assert strict_answer_schema(yes_no_only=True)["properties"]["value"] == {"enum": ["yes", "no"]}
+    assert all(map(asks_yes_no, ("Did he run?", "was there a fire", "anything bad happen here", "  is it a robbery")))
+    assert not any(map(asks_yes_no, ("When did he run?", "wehn was it", "What is next", "Island in view when?")))
+    assert only_yes_no(S, "gemma4", "Did he run?") and not only_yes_no(S, "gemma4", "When did he run?")
+    assert not any(only_yes_no(S, p, "Did he run?") for p in ("gemini", "sonnet", "qwen"))
+    sent = []
+
+    class Local:
+        def bind(self, extra_body):
+            def answer(msgs):
+                sent.append(extra_body["structured_outputs"]["json"])
+                return AIMessage(json.dumps(reply()))
+            return RunnableLambda(answer)
+
+    rag = R.Rag(S, "gemma4", Local())
+    asyncio.run(rag("When did he run?", ctx))
+    asyncio.run(rag("Did he run?", ctx))
+    assert "anyOf" in sent[0] and sent[1]["properties"]["kind"] == {"const": "yes_no"}
+
+
+def test_every_dev_question_is_sorted_by_its_first_word():
+    from anveshan.agent.answer import asks_yes_no
+
+    questions = json.loads(S.eval.harness.questions["dev"].read_text())["questions"]
+    assert [q["id"] for q in questions if asks_yes_no(q["question"]) != (q["answer"]["kind"] == "yes_no")] == []
+
+
+def test_a_planner_with_its_own_prices_is_not_charged_as_the_caption_model():
+    from anveshan.agent.models import planner_cost_usd
+
+    p, g = S.models.planner["flash_lite"], S.captioning.gemini
+    assert planner_cost_usd(S, "flash_lite", 1_000_000, 0) == p.price_input_per_mtok
+    assert planner_cost_usd(S, "flash_lite", 0, 1_000_000) == p.price_output_per_mtok
+    assert planner_cost_usd(S, "gemini", 1_000_000, 0) == g.price_input_per_mtok
+    with pytest.raises(ValueError, match="both prices"):
+        type(p)(provider="gemini", model="m", price_input_per_mtok=1.0)
+    unpriced = S.model_copy(deep=True)
+    unpriced.models.planner["flash_lite"] = type(p)(provider="gemini", model=p.model)
+    with pytest.raises(ValueError, match="no prices"):
+        planner_cost_usd(unpriced, "flash_lite", 1, 1)
