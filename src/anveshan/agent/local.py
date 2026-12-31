@@ -8,7 +8,7 @@ from langchain_core.messages.ai import add_usage
 from langchain_core.outputs import ChatResult
 from langchain_openai import ChatOpenAI
 
-from anveshan.agent.answer import held_to, strict_answer_schema
+from anveshan.agent.answer import described_format, held_to, strict_answer_schema
 
 
 class LocalPlanner(ChatOpenAI):
@@ -25,6 +25,7 @@ class LocalPlanner(ChatOpenAI):
     answer_tool: str = "FinalAnswer"  # the loop's class of that name
     yes_no_only: bool = False  # set by the loop for one question (models.only_yes_no)
     format_field: str = "structured_outputs"  # vLLM's; llama.cpp's is "json_schema"
+    describe_format: bool = False  # also tell the model the format, at the end of the system message
 
     # gpt-oss expects to see what it thought before its earlier tool calls. LangChain drops that text in both directions.
     # Only a server that returns it separately (llama.cpp's reasoning_content) is affected.
@@ -56,6 +57,11 @@ class LocalPlanner(ChatOpenAI):
                 return out
         kwargs = {k: v for k, v in kwargs.items() if k not in ("tools", "tool_choice", "parallel_tool_calls")}
         kwargs["extra_body"] = {**(self.extra_body or {}), **held_to(self.format_field, strict_answer_schema(yes_no_only=self.yes_no_only))}
+        if self.describe_format:
+            if messages[0].type != "system":
+                raise ValueError("describe_format needs a system message to add the format to")
+            told = messages[0].model_copy(update={"content": f"{messages[0].text}\n\n{described_format(self.yes_no_only)}"})
+            messages = [told, *messages[1:]]
         out = await super()._agenerate(messages, stop, run_manager, **kwargs)
         msg = out.generations[0].message
         if first is not None:

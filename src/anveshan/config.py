@@ -444,9 +444,10 @@ class PlannerModelSettings(BaseModel):
     reasoning_effort: Literal["low", "medium", "high"] | None = None  # llamacpp only: how long gpt-oss thinks
     enable_thinking: bool | None = None  # vllm only: the chat template's switch; None: the template's default
     strict_yes_no: bool = False  # local only: a yes/no question can only be answered yes or no (answer.asks_yes_no)
+    describe_format: bool = False  # local only: tell the agent's planner the answer format, not only enforce it
     timeout_s: float = Field(180, gt=0)  # not for Gemini: its timeout is captioning.gemini.timeout_s
     effort: Literal["low", "medium", "high"] = "medium"  # claude_code only
-    concurrency: int = Field(4, ge=1)  # claude_code only
+    concurrency: int = Field(4, ge=1)  # claude_code and llamacpp only
     max_input_tokens: int | None = Field(None, gt=0)  # instead of agent.max_input_tokens
     agent_prompt_version: int | None = Field(None, ge=1)  # instead of agent.prompt_version
     tools_prompt_version: int | None = None  # claude_code only: docs/prompts/claude_tools_v<N>.md, to plan for the agent
@@ -475,6 +476,13 @@ class PlannerModelSettings(BaseModel):
 class ModelsSettings(BaseModel):
     vision: list[VisionName] = Field(default_factory=lambda: ["gemini", "qwen"])
     planner: dict[str, PlannerModelSettings] = Field(default_factory=dict)
+    main_planner: str = "gemini"  # a name in `planner`
+
+    @model_validator(mode="after")
+    def _main_planner_exists(self) -> "ModelsSettings":
+        if self.planner and self.main_planner not in self.planner:
+            raise ValueError(f"models.main_planner {self.main_planner!r} is not in models.planner")
+        return self
 
 
 class ToolSearchSettings(BaseModel):

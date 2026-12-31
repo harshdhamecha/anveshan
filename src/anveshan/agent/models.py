@@ -31,7 +31,8 @@ def make_planner(s: Settings, name: str, *, max_tokens: int) -> BaseChatModel:
         from anveshan.agent.local import LocalPlanner
 
         return LocalPlanner(model=p.model, base_url=p.base_url, api_key="EMPTY", max_tokens=max_tokens, seed=p.seed,
-                            extra_body=_extras(p) or None, format_field=_format_field(p),  # for the agent; `structured` sends its own
+                            extra_body=_extras(p) or None, format_field=_format_field(p),
+                            describe_format=p.describe_format,  # for the agent; `structured` sends its own
                             timeout=p.timeout_s, max_retries=2)  # the server has no auth; the client wants some key
     if p.provider == "claude_code":
         return ClaudeCode(model=p.model, effort=p.effort, json_schema=answer_schema(), timeout_s=p.timeout_s,

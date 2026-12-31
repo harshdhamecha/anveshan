@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Literal
 
@@ -80,6 +81,18 @@ def asks_yes_no(question: str) -> bool:
 def held_to(field: str, schema: dict) -> dict:
     """The part of a request that makes the server write this JSON: each server has its own name for it."""
     return {field: {"json": schema} if field == "structured_outputs" else schema}
+
+
+def described_format(yes_no_only: bool = False) -> str:
+    """The strict format as text, with what each field means, laid out as gpt-oss was trained to read it (its "harmony"
+    prompt format). A server that is made to write a format doesn't tell the model about it."""
+    says = {k: v["description"] for k, v in Answer.model_json_schema()["properties"].items() if "description" in v}
+    schema = strict_answer_schema(yes_no_only=yes_no_only)
+    for v in schema.get("anyOf", [schema]):
+        for name, field in v["properties"].items():
+            if name in says:
+                field["description"] = says[name]
+    return f"# Response Formats\n\n## final_answer\n\n{json.dumps(schema, ensure_ascii=False)}"
 
 
 def strict_answer_schema(max_evidence: int = 10, yes_no_only: bool = False) -> dict:

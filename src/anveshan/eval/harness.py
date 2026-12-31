@@ -61,12 +61,13 @@ log = logging.getLogger("anveshan.eval.harness")
 System = Callable[[str, ToolContext], Awaitable[Outcome]]
 SYSTEMS = ("rag", "all_captions", "agent")
 SEARCHING = ("rag", "agent")  # these need the reranker
-RUN_ONLY = {"concurrency", "usd_per_question", "cost_confirm_usd", "max_run_usd"}  # harness settings no answer depends on
+# harness settings no answer depends on; the question file used is compared by its hash
+RUN_ONLY = {"questions", "concurrency", "usd_per_question", "cost_confirm_usd", "max_run_usd"}
 
 
 def load_questions(s: Settings, split: str) -> tuple[Path, list[dict]]:
-    if split != "dev":
-        raise SystemExit("the harness only runs on dev; the test split is run once, in Stage 8")
+    if split not in s.eval.harness.questions:
+        raise SystemExit(f"no questions for split {split!r} in eval.harness.questions")
     path = s.eval.harness.questions[split]
     return path, json.loads(path.read_text())["questions"]
 
@@ -269,7 +270,10 @@ def summary_md(title: str, rows: list[dict], n_asked: int, failures: list[dict],
 
 
 def with_thinking(s: Settings, planner: str, level: str) -> Settings:
-    p = s.models.planner[planner].model_copy(update={"thinking_level": level, "thinking_budget": None})
+    p = s.models.planner[planner]
+    if p.provider not in ("gemini", "llamacpp"):
+        raise SystemExit(f"--thinking-level is for Gemini and llama.cpp planners, not {planner}")
+    p = p.model_copy(update={"reasoning_effort": level} if p.provider == "llamacpp" else {"thinking_level": level, "thinking_budget": None})
     return s.model_copy(update={"models": s.models.model_copy(update={"planner": {**s.models.planner, planner: p}})})
 
 
@@ -360,6 +364,7 @@ async def main_async(args) -> int:
     s = load_settings()
     if args.system == "agent" and args.tools is None:
         args.tools = s.agent.main_tool_set
+    args.planner = args.planner or s.models.main_planner
     changed = {k: v for k, v in {"prompt_version": args.prompt_version, "k": args.k,
                                     "caption_order": args.caption_order}.items() if v is not None}
     if args.system == "agent" and "prompt_version" in changed:
@@ -376,7 +381,7 @@ async def main_async(args) -> int:
     if args.thinking_level:
         s = with_thinking(s, args.planner, args.thinking_level)
     p = s.models.planner[args.planner]
-    thinking = p.thinking_level or (f"effort {p.effort}" if p.provider == "claude_code" else "none" if p.thinking_budget is None else f"budget {p.thinking_budget}")
+    thinking = p.thinking_level or p.reasoning_effort or (f"effort {p.effort}" if p.provider == "claude_code" else "none" if p.thinking_budget is None else f"budget {p.thinking_budget}")
     if s.rag.k > s.tools.search.max_k:
         raise SystemExit(f"--k {s.rag.k} is above tools.search.max_k ({s.tools.search.max_k})")
     if args.captions_from and args.system != "rag":
@@ -412,7 +417,7 @@ async def main_async(args) -> int:
         check_reranker(s)
     model_info = await check_planner(s, args.planner)
     at_once = min(h.concurrency, len(todo))
-    if p.provider == "claude_code":  # more would wait for a free process while their question's time runs out
+    if p.provider in ("claude_code", "llamacpp"):  # more would wait for a free process or server slot while their question's time runs out
         at_once = min(at_once, p.concurrency)
     workers = Workers(s, args.vision, args.split, at_once)  # fails here if Postgres is down
     meta = {"system": name, "planner": args.planner, "captions": tag, "split": args.split,
@@ -478,7 +483,7 @@ def main(argv=None) -> int:
     p.add_argument("--system", choices=SYSTEMS)
     p.add_argument("--tools", help="for --system agent: a tool set of agent.tool_sets (default: agent.main_tool_set)")
     p.add_argument("--vision", choices=("gemini", "qwen"), help="whose captions are searched")
-    p.add_argument("--planner", default="gemini", help="a name in models.planner")
+    p.add_argument("--planner", help="a name in models.planner (default: models.main_planner)")
     p.add_argument("--split", default="dev")
     p.add_argument("--caption-order", choices=("match", "time"), help="instead of rag.caption_order")
     p.add_argument("--captions-from", type=Path, metavar="RUN", help="reuse this run's search results; no reranker needed")
